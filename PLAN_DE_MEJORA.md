@@ -6,9 +6,6 @@ ejecutado con subagentes, alternando modelos según el tipo de tarea.
 ## 1. Diagnóstico
 
 ### Seguridad
-> **Actualización:** el inicio de sesión se eliminó por decisión del dueño. S1 a S3 y la sección "Auth" del
-> contrato quedan como registro histórico. La app y su API son accesibles para cualquiera que tenga la URL.
-
 | # | Problema | Impacto |
 |---|----------|---------|
 | S1 | El registro está abierto: cualquiera con la URL puede crear una cuenta y ver **todas** las reservas y teléfonos de los huéspedes. | Alto |
@@ -75,7 +72,7 @@ Las tareas 1, 2 y 3 corren en paralelo, cada agente sobre sus propios archivos. 
 - Las noches (`num_nights`) las calcula el servidor a partir de las fechas.
 - Devuelve la reserva completa con los saldos calculados.
 
-**Auth** (eliminado, ver la nota en "Seguridad")
+**Auth**
 - Registro permitido sólo si todavía no hay usuarios (primer usuario) o si el email está en `ALLOWED_EMAILS`.
 - Token inválido o vencido → `401` (el frontend vuelve al login).
 
@@ -92,7 +89,7 @@ Las tareas 1, 2 y 3 corren en paralelo, cada agente sobre sus propios archivos. 
 4. **Métricas**: tarifa promedio por noche, ocupación anual y comparación interanual.
 5. **Plantillas de WhatsApp editables**: bienvenida, recordatorio de saldo, pedido de reseña.
 6. **Exportar a Excel/CSV**.
-7. Dividir el bundle (832 kB) en partes más chicas y endurecer CORS (hoy acepta cualquier `*.vercel.app`).
+7. Dividir el bundle (832 kB) en partes más chicas, endurecer CORS (hoy acepta cualquier `*.vercel.app`) y limitar los intentos de login.
 
 ## 5. Recibos de reserva (fase 2)
 

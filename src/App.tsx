@@ -1,15 +1,38 @@
-import { useState, useCallback } from 'react';
-import { DollarSign, Calendar, LayoutDashboard, Home, Receipt } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { DollarSign, Calendar, LayoutDashboard, LogOut, Home, Receipt } from 'lucide-react';
 import ExpenseTracking from './components/ExpenseTracking';
 import Dashboard from './components/Dashboard';
 import ReservationManagement from './components/ReservationManagement';
 import ReceiptManagement from './components/ReceiptManagement';
-import type { Guest } from './lib/api';
+import Auth from './components/Auth';
+import { authApi, AUTH_EXPIRED_EVENT, type Guest } from './lib/api';
 
 function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [session, setSession] = useState<{ token: string; user: { id: string; email: string } } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [sessionExpired, setSessionExpired] = useState(false);
   /** Reserva desde la que se pidió "Generar recibo"; la pantalla de recibos la usa una sola vez */
   const [receiptGuest, setReceiptGuest] = useState<Guest | null>(null);
+
+  useEffect(() => {
+    const existing = authApi.getSession();
+    setSession(existing);
+    setLoading(false);
+
+    // El cliente de la API avisa cuando el servidor rechaza el token (vencido o inválido)
+    const onExpired = () => {
+      setSession(null);
+      setSessionExpired(true);
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
+  }, []);
+
+  const handleSignOut = () => {
+    authApi.signOut();
+    setSession(null);
+  };
 
   const handleCreateReceipt = (guest: Guest) => {
     setReceiptGuest(guest);
@@ -17,6 +40,23 @@ function App() {
   };
 
   const handleReceiptGuestConsumed = useCallback(() => setReceiptGuest(null), []);
+
+  const handleAuthSuccess = (newSession: { token: string; user: { id: string; email: string } }) => {
+    setSessionExpired(false);
+    setSession(newSession);
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return <Auth onAuthSuccess={handleAuthSuccess} sessionExpired={sessionExpired} />;
+  }
 
   const navigation = [
     { name: 'Panel', icon: LayoutDashboard, tab: 'dashboard' },
@@ -53,6 +93,21 @@ function App() {
                   {item.name}
                 </button>
               ))}
+            </div>
+
+            {/* Right side */}
+            <div className="flex items-center gap-3">
+              <span className="hidden lg:block text-sm text-gray-500 truncate max-w-[180px]">
+                {session.user.email}
+              </span>
+              <button
+                onClick={handleSignOut}
+                title="Cerrar sesión"
+                className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium whitespace-nowrap rounded-md text-white bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 transition-colors"
+              >
+                <LogOut className="h-4 w-4" />
+                <span className="hidden sm:inline">Cerrar sesión</span>
+              </button>
             </div>
           </div>
         </div>

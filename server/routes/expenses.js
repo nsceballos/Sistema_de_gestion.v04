@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { SHEET_NAMES, getRows, appendRow, updateRowById, deleteRowById } from '../sheets.js';
+import { authenticateToken } from '../middleware/auth.js';
 import {
   normalizeExpenseInput,
   omitAbsentFields,
@@ -8,6 +9,7 @@ import {
 } from '../validation.js';
 
 const router = Router();
+router.use(authenticateToken);
 
 // GET /api/expenses
 router.get('/', async (req, res) => {

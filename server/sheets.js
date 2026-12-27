@@ -41,6 +41,7 @@ export async function ensureInitialized() {
 }
 
 export const SHEET_NAMES = {
+  USERS: 'Usuarios',
   GUESTS: 'Huespedes',
   EXPENSES: 'Gastos',
   RESERVATIONS: 'Reservas',
@@ -50,6 +51,7 @@ export const SHEET_NAMES = {
 // Columnas que necesita la app en cada hoja. Las columnas nuevas van SIEMPRE al final:
 // en planillas existentes se agregan después de la última cabecera, sin mover nada.
 const SHEET_HEADERS = {
+  [SHEET_NAMES.USERS]: ['id', 'email', 'password_hash', 'created_at'],
   [SHEET_NAMES.GUESTS]: [
     'id', 'check_in_date', 'check_out_date', 'num_guests', 'phone_number',
     'num_nights', 'cabin_number', 'total_amount_usd', 'total_amount_ars',

@@ -15,6 +15,8 @@ import {
   computeBalances,
   normalizeExpenseInput,
   parseExpense,
+  parseAllowedEmails,
+  isRegistrationAllowed,
 } from './validation.js';
 import {
   columnLetter,
@@ -323,6 +325,25 @@ describe('gastos', () => {
     const expense = parseExpense({ id: 'e1', expense_date: '2026-01-01', category: 'Luz', amount_usd: '1', amount_ars: '1000', description: '', created_at: '' });
     assert.equal(expense.exchange_rate, 0);
     assert.equal(expense.amount_ars, 1000);
+  });
+});
+
+describe('registro de usuarios', () => {
+  test('parseAllowedEmails', () => {
+    assert.deepEqual(parseAllowedEmails(' Ana@Mail.com, ,pepe@x.com '), ['ana@mail.com', 'pepe@x.com']);
+    assert.deepEqual(parseAllowedEmails(undefined), []);
+    assert.deepEqual(parseAllowedEmails(''), []);
+  });
+
+  test('isRegistrationAllowed', () => {
+    const allowedEmails = parseAllowedEmails('ana@mail.com');
+    // primer usuario: siempre
+    assert.equal(isRegistrationAllowed({ email: 'cualquiera@x.com', existingUserCount: 0, allowedEmails: [] }), true);
+    // con usuarios: sólo emails autorizados (sin importar mayúsculas ni espacios)
+    assert.equal(isRegistrationAllowed({ email: ' ANA@mail.com ', existingUserCount: 1, allowedEmails }), true);
+    assert.equal(isRegistrationAllowed({ email: 'otro@mail.com', existingUserCount: 1, allowedEmails }), false);
+    assert.equal(isRegistrationAllowed({ email: 'otro@mail.com', existingUserCount: 3, allowedEmails: [] }), false);
+    assert.equal(isRegistrationAllowed({ email: '', existingUserCount: 1, allowedEmails: [''] }), false);
   });
 });
 

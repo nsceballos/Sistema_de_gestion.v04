@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { SHEET_NAMES, getRows, appendRow, updateRowById, deleteRowById } from '../sheets.js';
+import { authenticateToken } from '../middleware/auth.js';
 import {
   normalizeGuestInput,
   omitAbsentFields,
@@ -10,6 +11,7 @@ import {
 } from '../validation.js';
 
 const router = Router();
+router.use(authenticateToken);
 
 // Ordenar por check_in_date descendente
 function sortByCheckIn(rows) {

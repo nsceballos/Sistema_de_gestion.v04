@@ -484,3 +484,27 @@ export function buildDuplicateReceiptResponse(number) {
     code: 'DUPLICATE_NUMBER',
   };
 }
+
+// ── Registro de usuarios ────────────────────────────────────────────────────
+
+export function normalizeEmail(email) {
+  return typeof email === 'string' ? email.trim().toLowerCase() : '';
+}
+
+/** 'a@x.com, B@y.com' → ['a@x.com', 'b@y.com'] */
+export function parseAllowedEmails(raw) {
+  return String(raw || '')
+    .split(',')
+    .map(normalizeEmail)
+    .filter(Boolean);
+}
+
+/**
+ * El registro está permitido si todavía no hay ningún usuario (primera cuenta) o si el email
+ * está en la lista ALLOWED_EMAILS.
+ */
+export function isRegistrationAllowed({ email, existingUserCount, allowedEmails }) {
+  if (existingUserCount === 0) return true;
+  const normalized = normalizeEmail(email);
+  return Boolean(normalized) && (allowedEmails || []).includes(normalized);
+}
