@@ -1,6 +1,6 @@
 # Configuración de Google Sheets como Base de Datos
 
-Esta aplicación usa **Google Sheets** como base de datos para almacenar usuarios, reservas, gastos y recibos. Sigue estos pasos para configurarla.
+Esta aplicación usa **Google Sheets** como base de datos para almacenar reservas, gastos y recibos. Sigue estos pasos para configurarla.
 
 ---
 
@@ -40,7 +40,7 @@ Esta aplicación usa **Google Sheets** como base de datos para almacenar usuario
 3. Asígnale el rol **Editor**
 4. Haz clic en **Enviar**
 
-La aplicación creará automáticamente las hojas necesarias (`Usuarios`, `Huespedes`, `Gastos`, `Reservas` y `Recibos`) la primera vez que arranque.
+La aplicación creará automáticamente las hojas necesarias (`Huespedes`, `Gastos`, `Reservas` y `Recibos`) la primera vez que arranque.
 
 ---
 
@@ -61,12 +61,6 @@ GOOGLE_SPREADSHEET_ID=1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms
 # Contenido del JSON de la cuenta de servicio (en una sola línea)
 GOOGLE_SERVICE_ACCOUNT_JSON={"type":"service_account","project_id":"mi-proyecto",...}
 
-# Secreto JWT (obligatorio en producción): generá uno largo y aleatorio con `openssl rand -hex 32`
-JWT_SECRET=pegá_acá_el_valor_generado
-
-# Emails que pueden crear una cuenta (además de la primera). Separados por comas.
-ALLOWED_EMAILS=socio@ejemplo.com,otra.persona@ejemplo.com
-
 # Número del primer recibo cuando todavía no hay ninguno cargado (opcional; por defecto 53)
 RECEIPT_START_NUMBER=53
 
@@ -78,30 +72,6 @@ FRONTEND_URL=http://localhost:5173
 ```bash
 cat tu-archivo-de-clave.json | tr -d '\n'
 ```
-
-### `JWT_SECRET` (obligatorio en producción)
-
-Es la clave con la que se firman las sesiones. En Vercel (o con `NODE_ENV=production`) el servidor
-**no permite iniciar sesión** si `JWT_SECRET` no está configurado o tiene un valor de ejemplo
-(como el de `.env.example`): responde un error que explica cómo configurarlo.
-En desarrollo local, si falta, se usa un secreto de prueba y se muestra un aviso en la consola.
-
-Para generarlo:
-```bash
-openssl rand -hex 32
-```
-
-Si lo cambiás, las sesiones abiertas dejan de valer y hay que volver a iniciar sesión.
-
-### `ALLOWED_EMAILS` (quién puede registrarse)
-
-- La **primera cuenta** se puede crear sin restricciones (cuando la hoja `Usuarios` todavía no tiene usuarios).
-- Después, sólo pueden registrarse los emails que estén en `ALLOWED_EMAILS`
-  (separados por comas; no importan las mayúsculas ni los espacios). Si está vacía, el registro queda cerrado.
-- Los usuarios que ya existen siempre pueden iniciar sesión.
-
-Para sumar a alguien: agregá su email a `ALLOWED_EMAILS`, volvé a desplegar, pedile que se registre
-y después podés sacarlo de la lista.
 
 ### `RECEIPT_START_NUMBER` (numeración de recibos)
 
@@ -118,7 +88,7 @@ Si necesitás saltar a otro número, cargá un recibo indicando ese número a ma
 ## 6. Variables de entorno en Vercel
 
 En el proyecto de Vercel, andá a **Settings → Environment Variables** y cargá las mismas variables
-(`GOOGLE_SPREADSHEET_ID`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `JWT_SECRET` y, si hace falta, `ALLOWED_EMAILS` y `RECEIPT_START_NUMBER`).
+(`GOOGLE_SPREADSHEET_ID`, `GOOGLE_SERVICE_ACCOUNT_JSON` y, si hace falta, `RECEIPT_START_NUMBER`).
 Después de cambiarlas, volvé a desplegar (**Deployments → Redeploy**) para que se apliquen.
 
 ---
@@ -148,7 +118,6 @@ La aplicación crea y gestiona automáticamente estas hojas:
 
 | Hoja | Descripción |
 |------|-------------|
-| **Usuarios** | Credenciales de acceso al sistema (email + contraseña hasheada) |
 | **Huespedes** | Datos completos de cada reserva (fechas, montos, cabaña, etc.) |
 | **Gastos** | Registro de gastos operativos por categoría |
 | **Reservas** | Estado de las reservas vinculadas a huéspedes |
@@ -189,8 +158,9 @@ No cambies el nombre de esas cabeceras ni borres la fila 1.
 
 ## Seguridad
 
-- Las contraseñas se almacenan con **bcrypt** (hash + salt), nunca en texto plano
-- Los tokens de sesión son **JWT** firmados con `JWT_SECRET` y expiran en 7 días; cuando vencen, la app vuelve a la pantalla de inicio de sesión
-- El registro está cerrado salvo para la primera cuenta y los emails de `ALLOWED_EMAILS`
+- **La app no tiene inicio de sesión**: cualquiera que tenga la URL puede ver, editar y borrar las reservas,
+  los datos de los huéspedes, los gastos y los recibos. No compartas el enlace.
+- Si tu planilla tiene una hoja `Usuarios` de una versión anterior, la app ya no la usa ni la modifica.
+  Las variables `JWT_SECRET` y `ALLOWED_EMAILS` tampoco se usan más.
 - La cuenta de servicio solo tiene acceso a la hoja de cálculo específica compartida con ella
 - El `GOOGLE_SERVICE_ACCOUNT_JSON` **nunca debe exponerse al cliente** — solo vive en el servidor

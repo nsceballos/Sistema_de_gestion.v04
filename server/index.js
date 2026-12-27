@@ -3,7 +3,6 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import { fileURLToPath } from 'url';
 import { ensureInitialized } from './sheets.js';
-import authRoutes from './routes/auth.js';
 import guestsRoutes from './routes/guests.js';
 import expensesRoutes from './routes/expenses.js';
 import receiptsRoutes from './routes/receipts.js';
@@ -58,7 +57,6 @@ app.use('/api', async (req, res, next) => {
 });
 
 // API routes
-app.use('/api/auth', authRoutes);
 app.use('/api/guests', guestsRoutes);
 app.use('/api/expenses', expensesRoutes);
 app.use('/api/receipts', receiptsRoutes);

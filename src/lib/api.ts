@@ -1,32 +1,5 @@
 const API_BASE = '/api';
 
-// ── Token & session helpers ────────────────────────────────────────────────
-
-export function getToken(): string | null {
-  return localStorage.getItem('auth_token');
-}
-
-export function setToken(token: string): void {
-  localStorage.setItem('auth_token', token);
-}
-
-export function removeToken(): void {
-  localStorage.removeItem('auth_token');
-}
-
-export function getCurrentUser(): { id: string; email: string } | null {
-  const raw = localStorage.getItem('auth_user');
-  return raw ? JSON.parse(raw) : null;
-}
-
-export function setCurrentUser(user: { id: string; email: string }): void {
-  localStorage.setItem('auth_user', JSON.stringify(user));
-}
-
-export function removeCurrentUser(): void {
-  localStorage.removeItem('auth_user');
-}
-
 // ── Generic fetch wrapper ──────────────────────────────────────────────────
 
 export class ApiError extends Error {
@@ -43,14 +16,9 @@ export class ApiError extends Error {
   }
 }
 
-// Evento global que App escucha para volver al login cuando el token vence
-export const AUTH_EXPIRED_EVENT = 'auth:expired';
-
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const token = getToken();
   const headers: HeadersInit = {
     'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...options.headers,
   };
 
@@ -70,52 +38,11 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
       // ignore parse errors
     }
     const msg = typeof body.message === 'string' ? body.message : `Error ${res.status}`;
-
-    if (res.status === 401 && token && !endpoint.startsWith('/auth/')) {
-      removeToken();
-      removeCurrentUser();
-      window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
-    }
     throw new ApiError(msg, res.status, body);
   }
 
   return res.json() as Promise<T>;
 }
-
-// ── Auth API ───────────────────────────────────────────────────────────────
-
-export const authApi = {
-  async login(email: string, password: string) {
-    const data = await request<{ token: string; user: { id: string; email: string } }>(
-      '/auth/login',
-      { method: 'POST', body: JSON.stringify({ email, password }) }
-    );
-    setToken(data.token);
-    setCurrentUser(data.user);
-    return data;
-  },
-
-  async register(email: string, password: string) {
-    const data = await request<{ token: string; user: { id: string; email: string } }>(
-      '/auth/register',
-      { method: 'POST', body: JSON.stringify({ email, password }) }
-    );
-    setToken(data.token);
-    setCurrentUser(data.user);
-    return data;
-  },
-
-  signOut() {
-    removeToken();
-    removeCurrentUser();
-  },
-
-  getSession(): { token: string; user: { id: string; email: string } } | null {
-    const token = getToken();
-    const user = getCurrentUser();
-    return token && user ? { token, user } : null;
-  },
-};
 
 // ── Guests API ─────────────────────────────────────────────────────────────
 
