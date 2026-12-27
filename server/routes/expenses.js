@@ -17,7 +17,7 @@ router.get('/', async (req, res) => {
     const rows = await getRows(SHEET_NAMES.EXPENSES);
     const expenses = rows
       .map(parseExpense)
-      .sort((a, b) => new Date(b.expense_date || 0) - new Date(a.expense_date || 0));
+      .sort((a, b) => b.expense_date.localeCompare(a.expense_date));
     return res.json(expenses);
   } catch (error) {
     console.error('Error al obtener gastos:', error);

@@ -5,6 +5,8 @@ export const RESERVATION_SOURCES = ['', 'Directo', 'Booking', 'Airbnb'];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+// Fecha escrita a mano en la planilla: 15/8/2026 o 15/08/2026 (día/mes/año)
+const DATE_AR_RE = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
 
 // ── Helpers genéricos ───────────────────────────────────────────────────────
 
@@ -46,12 +48,36 @@ export function isValidDateString(value) {
 
 /**
  * Fecha 'YYYY-MM-DD' de un valor guardado en la planilla. Acepta también valores con hora
- * ('2026-12-14T00:00:00Z') tomando los primeros 10 caracteres. null si no hay una fecha válida.
+ * ('2026-12-14T00:00:00Z') tomando los primeros 10 caracteres, y fechas escritas a mano como
+ * '14/12/2026' (día/mes/año). null si no hay una fecha válida.
  */
 export function toDateKey(value) {
   if (value === undefined || value === null) return null;
-  const key = String(value).trim().slice(0, 10);
+  const text = String(value).trim();
+  const ar = DATE_AR_RE.exec(text);
+  const key = ar ? `${ar[3]}-${ar[2].padStart(2, '0')}-${ar[1].padStart(2, '0')}` : text.slice(0, 10);
   return isValidDateString(key) ? key : null;
+}
+
+/** Fecha para la respuesta de la API: normalizada si es válida; si no, el texto tal cual está en la planilla. */
+function readDate(value) {
+  return toDateKey(value) ?? toText(value);
+}
+
+/**
+ * Monto guardado en la planilla. La app escribe '150000.5', pero alguien puede haberlo escrito a mano
+ * como '150.000', '$ 150.000,50' o '99,5'. Un grupo final de exactamente 3 dígitos se toma como miles:
+ * los montos nunca tienen 3 decimales. 0 si no es un número.
+ */
+export function parseAmount(raw) {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+  let text = String(raw ?? '').replace(/[^\d.,-]/g, '');
+  if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(text)) {
+    text = text.replace(/,/g, '');
+  } else if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(text) || /^-?\d+,\d+$/.test(text)) {
+    text = text.replace(/\./g, '').replace(',', '.');
+  }
+  return parseFloat(text) || 0;
 }
 
 /** Noches entre dos fechas YYYY-MM-DD (diferencia de días en UTC). null si alguna fecha es inválida. */
@@ -235,19 +261,19 @@ export function buildOverlapResponse(conflict) {
 
 /** Normaliza una fila de la hoja Huespedes al formato que devuelve la API (incluye saldos calculados). */
 export function computeBalances(guest) {
-  const totalARS = parseFloat(guest.total_amount_ars) || 0;
-  const depositARS = parseFloat(guest.deposit_ars) || 0;
-  const totalUSD = parseFloat(guest.total_amount_usd) || 0;
-  const depositUSD = parseFloat(guest.deposit_usd) || 0;
-  const checkIn = toText(guest.check_in_date);
-  const checkOut = toText(guest.check_out_date);
+  const totalARS = parseAmount(guest.total_amount_ars);
+  const depositARS = parseAmount(guest.deposit_ars);
+  const totalUSD = parseAmount(guest.total_amount_usd);
+  const depositUSD = parseAmount(guest.deposit_usd);
+  const checkIn = readDate(guest.check_in_date);
+  const checkOut = readDate(guest.check_out_date);
   const nights = computeNights(toDateKey(checkIn), toDateKey(checkOut));
   return {
     ...guest,
     id: toText(guest.id),
     guest_name: toText(guest.guest_name),
     source: normalizeSource(guest.source) ?? '',
-    exchange_rate: parseFloat(guest.exchange_rate) || 0,
+    exchange_rate: parseAmount(guest.exchange_rate),
     check_in_date: checkIn,
     check_out_date: checkOut,
     phone_number: guest.phone_number === undefined || guest.phone_number === null ? '' : String(guest.phone_number),
@@ -311,12 +337,12 @@ export function parseExpense(row) {
   return {
     ...row,
     id: toText(row.id),
-    expense_date: toText(row.expense_date),
+    expense_date: readDate(row.expense_date),
     category: row.category === undefined || row.category === null ? '' : String(row.category),
     description: row.description === undefined || row.description === null ? '' : String(row.description),
-    amount_ars: parseFloat(row.amount_ars) || 0,
-    amount_usd: parseFloat(row.amount_usd) || 0,
-    exchange_rate: parseFloat(row.exchange_rate) || 0,
+    amount_ars: parseAmount(row.amount_ars),
+    amount_usd: parseAmount(row.amount_usd),
+    exchange_rate: parseAmount(row.exchange_rate),
     created_at: toText(row.created_at),
   };
 }
@@ -417,9 +443,9 @@ export function parseReceipt(row) {
     ...row,
     id: toText(row.id),
     number: Number.isNaN(number) ? 0 : number,
-    receipt_date: toText(row.receipt_date),
+    receipt_date: readDate(row.receipt_date),
     guest_name: toText(row.guest_name),
-    amount_ars: parseFloat(row.amount_ars) || 0,
+    amount_ars: parseAmount(row.amount_ars),
     concept: toText(row.concept),
     detail: toText(row.detail),
     holder_name: toText(row.holder_name),

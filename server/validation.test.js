@@ -4,6 +4,7 @@ import {
   CABINS,
   isValidDateString,
   toDateKey,
+  parseAmount,
   computeNights,
   formatDateAR,
   normalizeGuestInput,
@@ -67,7 +68,7 @@ describe('fechas', () => {
   test('toDateKey toma la fecha de valores viejos con hora', () => {
     assert.equal(toDateKey('2026-12-14'), '2026-12-14');
     assert.equal(toDateKey(' 2026-12-14T03:00:00.000Z '), '2026-12-14');
-    assert.equal(toDateKey('14/12/2026'), null);
+    assert.equal(toDateKey('14/12/2026'), '2026-12-14'); // escrita a mano en la planilla
     assert.equal(toDateKey(''), null);
     assert.equal(toDateKey(undefined), null);
   });
@@ -325,6 +326,35 @@ describe('gastos', () => {
     const expense = parseExpense({ id: 'e1', expense_date: '2026-01-01', category: 'Luz', amount_usd: '1', amount_ars: '1000', description: '', created_at: '' });
     assert.equal(expense.exchange_rate, 0);
     assert.equal(expense.amount_ars, 1000);
+  });
+});
+
+describe('valores escritos a mano en la planilla', () => {
+  test('parseAmount entiende el formato argentino y el que escribe la app', () => {
+    const cases = {
+      '150000': 150000, '150000.5': 150000.5, '71.43': 71.43, '1415.125': 1415.125, '0.30000000000000004': 0.30000000000000004,
+      '150.000': 150000, '1.500.000': 1500000, '$ 150.000,50': 150000.5, '99,5': 99.5, '150000,75': 150000.75,
+      '150,000.50': 150000.5, 'ARS 28.000': 28000, '-1.200': -1200, '': 0, 'abc': 0, '-': 0,
+    };
+    for (const [raw, expected] of Object.entries(cases)) assert.equal(parseAmount(raw), expected, raw);
+    assert.equal(parseAmount(1234.5), 1234.5);
+    for (const raw of [undefined, null, NaN]) assert.equal(parseAmount(raw), 0);
+  });
+
+  test('las fechas día/mes/año se normalizan', () => {
+    assert.equal(toDateKey('15/08/2026'), '2026-08-15');
+    assert.equal(toDateKey('5/8/2026'), '2026-08-05');
+    assert.equal(toDateKey('31/02/2026'), null);
+    const guest = computeBalances({ check_in_date: '15/08/2026', check_out_date: '17/8/2026', total_amount_ars: '150.000', deposit_ars: '50.000' });
+    assert.deepEqual([guest.check_in_date, guest.check_out_date, guest.num_nights, guest.balance_ars], ['2026-08-15', '2026-08-17', 2, 100000]);
+    assert.equal(parseExpense({ expense_date: '15/11/2026' }).expense_date, '2026-11-15');
+    // lo que no es una fecha se devuelve tal cual, para que se vea y se pueda corregir
+    assert.equal(parseExpense({ expense_date: 'a confirmar' }).expense_date, 'a confirmar');
+  });
+
+  test('una reserva con fechas escritas a mano también cuenta como superposición', () => {
+    const existing = [{ id: 'x', cabin_number: '2', check_in_date: '15/08/2026', check_out_date: '17/08/2026' }];
+    assert.equal(findOverlap({ cabin_number: 2, check_in_date: '2026-08-16', check_out_date: '2026-08-18' }, existing)?.id, 'x');
   });
 });
 

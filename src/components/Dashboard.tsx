@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  format, subMonths, addMonths, startOfMonth, getDaysInMonth, parseISO, differenceInCalendarDays,
+  format, subMonths, addMonths, startOfMonth, getDaysInMonth, parseISO, differenceInCalendarDays, isValid,
 } from 'date-fns';
 import { es } from 'date-fns/locale';
 import {
@@ -14,6 +14,15 @@ import { errorMessage, formatMoney } from '../lib/format';
 // ─── Helpers ───────────────────────────────────────────────────────────────
 
 const fmt = (value: number) => formatMoney(value, 0);
+
+/** "1 noche", "3 noches" */
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Formatea una fecha YYYY-MM-DD; si en la planilla hay otra cosa, muestra ese texto (format() lanzaría un error) */
+const formatDate = (value: string, pattern: string): string => {
+  const date = parseISO(value.slice(0, 10));
+  return isValid(date) ? format(date, pattern, { locale: es }) : value || 'Sin fecha';
+};
 
 /**
  * Noches ocupadas de una cabaña dentro de un mes. Cada reserva ocupa las noches
@@ -73,7 +82,6 @@ interface CabinOccupancy {
 
 function ReservationCard({ guest, today }: { guest: Guest; today: string }) {
   const checkIn = parseISO(guest.check_in_date.slice(0, 10));
-  const checkOut = parseISO(guest.check_out_date.slice(0, 10));
   const status = getReservationStatus(guest, today);
   const label = getStatusLabel(guest, today);
   const daysUntil = differenceInCalendarDays(checkIn, parseISO(today));
@@ -108,13 +116,13 @@ function ReservationCard({ guest, today }: { guest: Guest; today: string }) {
       <div className="flex items-center gap-2 text-sm text-gray-600">
         <BedDouble className="h-4 w-4 text-gray-400 shrink-0" />
         <span>
-          {format(checkIn, 'd MMM', { locale: es })} → {format(checkOut, 'd MMM yyyy', { locale: es })}
-          <span className="ml-2 text-gray-400">({guest.num_nights} noches)</span>
+          {formatDate(guest.check_in_date, 'd MMM')} → {formatDate(guest.check_out_date, 'd MMM yyyy')}
+          <span className="ml-2 text-gray-400">({plural(guest.num_nights, 'noche', 'noches')})</span>
         </span>
       </div>
       <div className="flex items-center justify-between text-sm">
         <span className="text-gray-500">
-          {guest.num_guests} huéspedes{guest.phone_number ? ` · ${guest.phone_number}` : ''}
+          {plural(guest.num_guests, 'huésped', 'huéspedes')}{guest.phone_number ? ` · ${guest.phone_number}` : ''}
         </span>
         {status === 'upcoming' && daysUntil > 0 && (
           <span className="flex items-center gap-1 text-blue-600 text-xs shrink-0">
@@ -230,7 +238,7 @@ export default function Dashboard() {
       id: `g-${g.id}`,
       date: g.check_in_date,
       type: 'ingreso',
-      description: `Cabaña ${g.cabin_number} · ${g.num_guests} huésp. · ${g.num_nights} noches`,
+      description: `Cabaña ${g.cabin_number} · ${g.num_guests} huésp. · ${plural(g.num_nights, 'noche', 'noches')}`,
       amount_usd: g.total_amount_usd,
       amount_ars: g.total_amount_ars,
     }));
@@ -424,7 +432,7 @@ export default function Dashboard() {
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-gray-800 truncate">{item.description}</p>
                   <p className="text-xs text-gray-400">
-                    {format(parseISO(item.date.slice(0, 10)), "d 'de' MMMM yyyy", { locale: es })}
+                    {formatDate(item.date, "d 'de' MMMM yyyy")}
                   </p>
                 </div>
                 <div className="text-right shrink-0">

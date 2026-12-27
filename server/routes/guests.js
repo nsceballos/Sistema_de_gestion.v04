@@ -13,20 +13,16 @@ import {
 const router = Router();
 router.use(authenticateToken);
 
-// Ordenar por check_in_date descendente
-function sortByCheckIn(rows) {
-  return rows.sort((a, b) => {
-    const dateA = new Date(a.check_in_date || 0);
-    const dateB = new Date(b.check_in_date || 0);
-    return dateB - dateA;
-  });
+// Ordenar por check_in_date descendente (después de normalizar: las fechas ya son YYYY-MM-DD)
+function sortByCheckIn(guests) {
+  return guests.sort((a, b) => b.check_in_date.localeCompare(a.check_in_date));
 }
 
 // GET /api/guests
 router.get('/', async (req, res) => {
   try {
     const rows = await getRows(SHEET_NAMES.GUESTS);
-    const guests = sortByCheckIn(rows).map(computeBalances);
+    const guests = sortByCheckIn(rows.map(computeBalances));
     return res.json(guests);
   } catch (error) {
     console.error('Error al obtener huéspedes:', error);
@@ -58,16 +54,20 @@ router.post('/', async (req, res) => {
 
     await appendRow(SHEET_NAMES.GUESTS, newGuest);
 
-    // Create associated reservation
-    const reservationId = crypto.randomUUID();
-    await appendRow(SHEET_NAMES.RESERVATIONS, {
-      id: reservationId,
-      guest_id: guestId,
-      status: 'Confirmada',
-      notification_sent: 'false',
-      created_at: now,
-      updated_at: now,
-    });
+    // Fila de estado en la hoja Reservas. Si falla (p. ej. un error momentáneo de Google), la reserva
+    // ya quedó guardada: se responde 201 igual, para que no se cargue dos veces.
+    try {
+      await appendRow(SHEET_NAMES.RESERVATIONS, {
+        id: crypto.randomUUID(),
+        guest_id: guestId,
+        status: 'Confirmada',
+        notification_sent: 'false',
+        created_at: now,
+        updated_at: now,
+      });
+    } catch (statusError) {
+      console.error(`No se pudo guardar el estado de la reserva ${guestId}:`, statusError);
+    }
 
     return res.status(201).json(computeBalances(newGuest));
   } catch (error) {
