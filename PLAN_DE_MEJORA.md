@@ -86,7 +86,7 @@ Las tareas 1, 2 y 3 corren en paralelo, cada agente sobre sus propios archivos. 
 1. **Sincronización iCal con Booking y Airbnb**: exportar un calendario por cabaña para que los canales bloqueen las fechas, e importar sus reservas. Es lo que más reduce el riesgo de doble reserva.
 2. **Cobro del saldo**: botón "Marcar saldo cobrado" con fecha de cobro (hoy el saldo sólo baja editando la seña).
 3. **Comisiones por canal** (Booking / Airbnb) e ingreso neto real.
-4. **Métricas**: tarifa promedio por noche, ocupación anual y comparación interanual.
+4. ~~**Métricas**: tarifa promedio por noche, ocupación anual y comparación interanual.~~ Hecho: están en el resumen financiero del panel.
 5. **Plantillas de WhatsApp editables**: bienvenida, recordatorio de saldo, pedido de reseña.
 6. **Exportar a Excel/CSV**.
 7. Dividir el bundle (832 kB) en partes más chicas, endurecer CORS (hoy acepta cualquier `*.vercel.app`) y limitar los intentos de login.

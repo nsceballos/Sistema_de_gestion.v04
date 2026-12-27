@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  format, subMonths, addMonths, startOfMonth, getDaysInMonth, parseISO, differenceInCalendarDays, isValid,
-} from 'date-fns';
+import { differenceInCalendarDays, endOfMonth, format, getDaysInMonth, isValid, parseISO, startOfMonth } from 'date-fns';
 import { es } from 'date-fns/locale';
-import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
-} from 'recharts';
 import { BedDouble, Clock, ArrowUpCircle, ArrowDownCircle } from 'lucide-react';
 import { guestsApi, expensesApi, type Guest, type Expense } from '../lib/api';
 import { CABINS, getReservationStatus, getStatusLabel, todayISO } from '../lib/reservations';
+import { occupiedNights, type Currency } from '../lib/finance';
 import { errorMessage, formatMoney } from '../lib/format';
+import FinancialSummary from './finance/FinancialSummary';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
 
@@ -24,44 +21,7 @@ const formatDate = (value: string, pattern: string): string => {
   return isValid(date) ? format(date, pattern, { locale: es }) : value || 'Sin fecha';
 };
 
-/**
- * Noches ocupadas de una cabaña dentro de un mes. Cada reserva ocupa las noches
- * [entrada, salida): la noche de la salida no cuenta. Se recorta al mes y se
- * trabaja sobre strings YYYY-MM-DD (sin `new Date('YYYY-MM-DD')`, que corre un día por UTC).
- * Las noches se marcan por día, así que reservas superpuestas no se cuentan dos veces.
- */
-function occupiedNights(
-  guests: Pick<Guest, 'cabin_number' | 'check_in_date' | 'check_out_date'>[],
-  cabin: number,
-  monthStart: string, // YYYY-MM-01
-  nextMonthStart: string, // YYYY-MM-01 del mes siguiente
-  daysInMonth: number,
-): number {
-  const occupied = new Array<boolean>(daysInMonth).fill(false);
-  for (const g of guests) {
-    if (g.cabin_number !== cabin) continue;
-    const checkIn = g.check_in_date.slice(0, 10);
-    const checkOut = g.check_out_date.slice(0, 10);
-    const start = checkIn > monthStart ? checkIn : monthStart;
-    const end = checkOut < nextMonthStart ? checkOut : nextMonthStart;
-    if (end <= start) continue;
-    // Índices de día dentro del mes (0 = día 1); `end` es exclusivo
-    const first = Number(start.slice(8, 10)) - 1;
-    const last = end === nextMonthStart ? daysInMonth : Number(end.slice(8, 10)) - 1;
-    for (let d = first; d < last; d++) occupied[d] = true;
-  }
-  return occupied.filter(Boolean).length;
-}
-
 // ─── Types ─────────────────────────────────────────────────────────────────
-
-interface MonthlyData {
-  label: string;
-  fullLabel: string;
-  income: number;
-  expenses: number;
-  profit: number;
-}
 
 interface ActivityItem {
   id: string;
@@ -148,7 +108,7 @@ export default function Dashboard() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
   const [errors, setErrors] = useState<string[]>([]);
-  const [currency, setCurrency] = useState<'USD' | 'ARS'>('USD');
+  const [currency, setCurrency] = useState<Currency>('USD');
 
   // Se pide al servidor una sola vez al montar (y en "Reintentar"); cambiar USD/ARS no vuelve a pedir
   const loadData = useCallback(async () => {
@@ -198,39 +158,14 @@ export default function Dashboard() {
   // ── Ocupación del mes actual por cabaña ────────────────────────────────
   const occupancy = useMemo(() => {
     const monthDate = startOfMonth(parseISO(today));
-    const monthStart = format(monthDate, 'yyyy-MM-dd');
-    const nextMonthStart = format(addMonths(monthDate, 1), 'yyyy-MM-dd');
+    const month = { start: format(monthDate, 'yyyy-MM-dd'), end: format(endOfMonth(monthDate), 'yyyy-MM-dd') };
     const daysInMonth = getDaysInMonth(monthDate);
     const cabins: CabinOccupancy[] = CABINS.map((cabin) => {
-      const nights = occupiedNights(guests, cabin, monthStart, nextMonthStart, daysInMonth);
+      const nights = occupiedNights(guests, cabin, month);
       return { cabin, nights, percent: Math.round((nights / daysInMonth) * 100) };
     });
     return { monthName: format(monthDate, 'MMMM', { locale: es }), daysInMonth, cabins };
   }, [guests, today]);
-
-  // ── Datos mensuales (últimos 12 meses, del más antiguo al actual) ──────
-  const monthlyData = useMemo<MonthlyData[]>(() => {
-    const base = parseISO(today);
-    return Array.from({ length: 12 }, (_, i) => subMonths(base, 11 - i)).map((month) => {
-      const key = format(month, 'yyyy-MM');
-
-      const income = guests
-        .filter((g) => g.check_in_date.slice(0, 7) === key)
-        .reduce((sum, g) => sum + (currency === 'USD' ? g.total_amount_usd : g.total_amount_ars), 0);
-
-      const monthExpenses = expenses
-        .filter((e) => e.expense_date.slice(0, 7) === key)
-        .reduce((sum, e) => sum + (currency === 'USD' ? e.amount_usd : e.amount_ars), 0);
-
-      return {
-        label: format(month, "MMM ''yy", { locale: es }),
-        fullLabel: format(month, 'MMMM yyyy', { locale: es }),
-        income,
-        expenses: monthExpenses,
-        profit: income - monthExpenses,
-      };
-    });
-  }, [guests, expenses, currency, today]);
 
   // ── Actividad reciente (últimos 12 movimientos) ────────────────────────
   const recentActivity = useMemo<ActivityItem[]>(() => {
@@ -283,9 +218,6 @@ export default function Dashboard() {
     </div>
   );
 
-  const totalIncome = monthlyData.reduce((s, m) => s + m.income, 0);
-  const totalExpenses = monthlyData.reduce((s, m) => s + m.expenses, 0);
-  const totalProfit = totalIncome - totalExpenses;
   const prefix = currency === 'USD' ? '$' : 'ARS ';
 
   return (
@@ -340,80 +272,13 @@ export default function Dashboard() {
         </div>
       </section>
 
-      {/* ── Resumen financiero ── */}
-      <section className="bg-white shadow-sm rounded-xl p-4 sm:p-6">
-        <div className="flex justify-between items-center mb-4">
-          <h2 className="text-base font-semibold text-gray-700">Resumen financiero (12 meses)</h2>
-          <select
-            value={currency}
-            onChange={(e) => setCurrency(e.target.value as 'USD' | 'ARS')}
-            className="text-sm rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 py-1"
-          >
-            <option value="USD">USD</option>
-            <option value="ARS">ARS</option>
-          </select>
-        </div>
-
-        {/* KPI cards */}
-        <div className="grid grid-cols-3 gap-3 mb-6">
-          <div className="bg-green-50 rounded-lg p-3 sm:p-5">
-            <p className="text-xs sm:text-sm text-green-700 font-medium">Ingresos</p>
-            <p className="text-sm sm:text-2xl font-bold text-green-600 mt-1 break-all">
-              {prefix}{fmt(totalIncome)}
-            </p>
-          </div>
-          <div className="bg-red-50 rounded-lg p-3 sm:p-5">
-            <p className="text-xs sm:text-sm text-red-700 font-medium">Gastos</p>
-            <p className="text-sm sm:text-2xl font-bold text-red-600 mt-1 break-all">
-              {prefix}{fmt(totalExpenses)}
-            </p>
-          </div>
-          <div className={`rounded-lg p-3 sm:p-5 ${totalProfit >= 0 ? 'bg-blue-50' : 'bg-orange-50'}`}>
-            <p className={`text-xs sm:text-sm font-medium ${totalProfit >= 0 ? 'text-blue-700' : 'text-orange-700'}`}>
-              Ganancia
-            </p>
-            <p className={`text-sm sm:text-2xl font-bold mt-1 break-all ${totalProfit >= 0 ? 'text-blue-600' : 'text-orange-600'}`}>
-              {prefix}{fmt(totalProfit)}
-            </p>
-          </div>
-        </div>
-
-        {/* Bar chart */}
-        <div className="h-64 sm:h-80">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={monthlyData} margin={{ top: 5, right: 5, left: 0, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis
-                dataKey="label"
-                tick={{ fontSize: 10 }}
-                tickLine={false}
-                axisLine={false}
-              />
-              <YAxis
-                tick={{ fontSize: 10 }}
-                tickLine={false}
-                axisLine={false}
-                tickFormatter={(v) => `${prefix}${fmt(v)}`}
-                width={currency === 'ARS' ? 75 : 55}
-              />
-              <Tooltip
-                formatter={(value: number, _name, props) => [
-                  `${prefix}${fmt(value)}`,
-                  props.name,
-                ]}
-                labelFormatter={(label) => {
-                  const m = monthlyData.find((d) => d.label === label);
-                  return m?.fullLabel ?? label;
-                }}
-              />
-              <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
-              <Bar dataKey="income" fill="#34D399" name="Ingresos" radius={[3, 3, 0, 0]} />
-              <Bar dataKey="expenses" fill="#F87171" name="Gastos" radius={[3, 3, 0, 0]} />
-              <Bar dataKey="profit" fill="#60A5FA" name="Ganancia" radius={[3, 3, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </section>
+      <FinancialSummary
+        guests={guests}
+        expenses={expenses}
+        today={today}
+        currency={currency}
+        onCurrencyChange={setCurrency}
+      />
 
       {/* ── Actividad reciente ── */}
       {recentActivity.length > 0 && (
