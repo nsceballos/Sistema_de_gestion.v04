@@ -128,3 +128,17 @@ Hoja `Recibos` con las columnas: `id, number, receipt_date, guest_name, amount_a
 - `PUT /api/receipts/:id` y `DELETE /api/receipts/:id`.
 
 Los datos del titular no quedan en el código: se guardan en la planilla junto con cada recibo.
+
+## 6. Etapas de mejora (diciembre de 2026)
+
+La base de datos sigue siendo Google Sheets.
+
+- **Etapa 1, correcciones** (hecha): campo de monto con puntos de miles que no cambia con la rueda del mouse, teléfonos
+  locales y mensaje según la fecha en WhatsApp, borradores que se conservan, "Deshacer" al eliminar, comentarios visibles,
+  una dirección por sección, límite de intentos de login y números guardados como números en la planilla.
+- **Etapa 2, uso diario** (hecha): panel "Hoy" con llegadas, salidas y saldos, buscador, próximas llegadas primero,
+  calendario que se puede tocar, datos compartidos entre pantallas e ícono para instalarla en el celular.
+- **Etapa 3, control del dinero** (pendiente): registro de pagos, cobrado y pendiente por separado, comisiones por canal,
+  reservas canceladas, gastos por cabaña y repetidos.
+- **Etapa 4, canales** (pendiente): sincronizar los calendarios de Booking y Airbnb.
+- **Pendiente de permiso del dueño**: convertir a número los montos que ya están guardados como texto en la planilla.

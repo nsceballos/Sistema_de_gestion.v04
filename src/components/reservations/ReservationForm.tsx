@@ -1,11 +1,20 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { format, isValid, parseISO } from 'date-fns';
-import { useForm, useWatch } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import type { Guest, GuestPayload, ReservationSource } from '../../lib/api';
 import { formatMoney } from '../../lib/format';
-import { CABINS, RESERVATION_SOURCES } from '../../lib/reservations';
+import { useDraft } from '../../lib/drafts';
+import { toWhatsAppPhone } from '../../lib/phone';
+import { CABINS, RESERVATION_SOURCES, findOverlaps } from '../../lib/reservations';
 import { rateFromRecord, toUSD, useExchangeRate, type ExchangeRateStatus } from '../../lib/useExchangeRate';
-import { countNights } from './utils';
+import MoneyInput from '../MoneyInput';
+import { countNights, formatDay } from './utils';
+
+/** Datos que ya vienen elegidos al crear una reserva desde el calendario */
+export interface ReservationPrefill {
+  checkIn: string;
+  cabin: number;
+}
 
 /** Todos los valores del formulario son strings (así se evita NaN con los inputs vacíos) */
 interface FormValues {
@@ -25,6 +34,9 @@ interface FormValues {
 interface Props {
   /** Reserva que se edita; null para una nueva */
   editing: Guest | null;
+  prefill?: ReservationPrefill | null;
+  /** Reservas cargadas, para avisar si las fechas están ocupadas */
+  guests: Guest[];
   saving: boolean;
   /** Error del servidor al guardar (se muestra sobre los botones) */
   error: string | null;
@@ -38,7 +50,7 @@ const toNumber = (value: string): number => (value.trim() === '' ? NaN : Number(
 const recordRateOf = (guest: Guest | null): number | null =>
   guest ? rateFromRecord(guest.exchange_rate, guest.total_amount_ars, guest.total_amount_usd) : null;
 
-function initialValues(editing: Guest | null, rate: number | null): FormValues {
+function initialValues(editing: Guest | null, rate: number | null, prefill?: ReservationPrefill | null): FormValues {
   if (editing) {
     const savedRate = recordRateOf(editing) ?? rate;
     return {
@@ -59,8 +71,8 @@ function initialValues(editing: Guest | null, rate: number | null): FormValues {
     guestName: '',
     source: 'Directo',
     phoneNumber: '',
-    cabinNumber: String(CABINS[0]),
-    checkInDate: '',
+    cabinNumber: String(prefill?.cabin ?? CABINS[0]),
+    checkInDate: prefill?.checkIn ?? '',
     checkOutDate: '',
     numGuests: '',
     totalAmountARS: '',
@@ -100,7 +112,7 @@ function buildPayload(values: FormValues, editing: Guest | null): GuestPayload {
 }
 
 const inputClass = (invalid: boolean) =>
-  `mt-1 block w-full rounded-md shadow-sm ${
+  `mt-1 block w-full min-w-0 rounded-md px-2.5 shadow-sm sm:px-3 ${
     invalid
       ? 'border-red-400 focus:border-red-500 focus:ring-red-500'
       : 'border-gray-300 focus:border-indigo-500 focus:ring-indigo-500'
@@ -154,13 +166,23 @@ function Amount({ ars, rate }: { ars: number; rate: number | null }) {
   );
 }
 
+/** A qué número se va a mandar el WhatsApp, o qué le falta al teléfono */
+function PhoneHint({ phone }: { phone: string }) {
+  const result = toWhatsAppPhone(phone);
+  if (result.status === 'empty') return null;
+  if (result.status === 'incomplete') {
+    return <p className="mt-1 text-xs text-amber-700">Falta el código de área para poder mandar WhatsApp.</p>;
+  }
+  return <p className="mt-1 break-words text-xs text-gray-500">WhatsApp: +{result.number}</p>;
+}
+
 function formatFetchedAt(fetchedAt: string | null): string | null {
   if (!fetchedAt) return null;
   const date = parseISO(fetchedAt);
   return isValid(date) ? format(date, 'dd/MM HH:mm') : null;
 }
 
-export default function ReservationForm({ editing, saving, error, onSubmit, onCancel }: Props) {
+export default function ReservationForm({ editing, prefill, guests, saving, error, onSubmit, onCancel }: Props) {
   const { rate, status, fetchedAt } = useExchangeRate();
   const recordRate = recordRateOf(editing);
   const rateTouched = useRef(false);
@@ -171,30 +193,40 @@ export default function ReservationForm({ editing, saving, error, onSubmit, onCa
     control,
     getValues,
     setValue,
+    resetField,
     trigger,
-    formState: { errors },
-  } = useForm<FormValues>({ defaultValues: initialValues(editing, rate), mode: 'onTouched' });
+    formState: { errors, isDirty },
+  } = useForm<FormValues>({ defaultValues: initialValues(editing, rate, prefill), mode: 'onTouched' });
+  useDraft('reservation', isDirty);
 
   // Mientras el usuario no toque el campo, sigue a la cotización del hook (que puede llegar después de abrir el
   // formulario). Al editar una reserva con cotización guardada se respeta esa y no se pisa nunca.
   const followLiveRate = recordRate === null;
   useEffect(() => {
     if (followLiveRate && rate !== null && !rateTouched.current) {
-      setValue('exchangeRate', String(rate));
+      resetField('exchangeRate', { defaultValue: String(rate) });
     }
-  }, [followLiveRate, rate, setValue]);
+  }, [followLiveRate, rate, resetField]);
 
-  const [checkIn, checkOut, total, deposit, rateValue] = useWatch({
+  const [cabin, checkIn, checkOut, total, deposit, rateValue, phone] = useWatch({
     control,
-    name: ['checkInDate', 'checkOutDate', 'totalAmountARS', 'depositARS', 'exchangeRate'],
+    name: ['cabinNumber', 'checkInDate', 'checkOutDate', 'totalAmountARS', 'depositARS', 'exchangeRate', 'phoneNumber'],
   });
 
   const nights = countNights(checkIn, checkOut);
+  const overlapsIn = (cabinNumber: number) =>
+    nights === null ? [] : findOverlaps(guests, { cabin: cabinNumber, checkIn, checkOut, excludeId: editing?.id });
+  const conflict = overlapsIn(Number(cabin))[0];
+  const freeCabin = conflict ? CABINS.find((other) => overlapsIn(other).length === 0) : undefined;
   const rateNumber = toNumber(rateValue);
   const effectiveRate = Number.isFinite(rateNumber) && rateNumber > 0 ? rateNumber : null;
   const totalNumber = toNumber(total);
   const depositNumber = toNumber(deposit);
   const balanceNumber = totalNumber - depositNumber; // NaN si falta alguno
+
+  // La cotización casi nunca se toca: queda resumida en una línea, salvo que falte o que se la quiera cambiar
+  const [editingRate, setEditingRate] = useState(false);
+  const showRate = editingRate || effectiveRate === null || Boolean(errors.exchangeRate) || status === 'unavailable';
 
   const useCurrentRate = () => {
     if (rate === null) return;
@@ -220,7 +252,7 @@ export default function ReservationForm({ editing, saving, error, onSubmit, onCa
     <div className="mb-8 rounded-lg bg-gray-50 p-4 sm:p-6">
       <h3 className="mb-4 text-lg font-semibold">{editing ? 'Editar reserva' : 'Nueva reserva'}</h3>
       <form onSubmit={submit} noValidate className="space-y-6">
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:gap-x-4 lg:grid-cols-3">
           <Field id="res-cabinNumber" label="Cabaña">
             <select id="res-cabinNumber" {...register('cabinNumber', { required: true })} className={inputClass(false)}>
               {CABINS.map((cabin) => (
@@ -229,16 +261,6 @@ export default function ReservationForm({ editing, saving, error, onSubmit, onCa
                 </option>
               ))}
             </select>
-          </Field>
-
-          <Field id="res-guestName" label="Nombre del huésped (opcional)">
-            <input
-              id="res-guestName"
-              type="text"
-              autoComplete="off"
-              {...register('guestName')}
-              className={inputClass(false)}
-            />
           </Field>
 
           <Field id="res-source" label="Canal">
@@ -252,7 +274,17 @@ export default function ReservationForm({ editing, saving, error, onSubmit, onCa
             </select>
           </Field>
 
-          <Field id="res-checkInDate" label="Fecha de entrada" error={errors.checkInDate?.message}>
+          <Field id="res-guestName" label="Nombre del huésped" className="col-span-2 lg:col-span-1">
+            <input
+              id="res-guestName"
+              type="text"
+              autoComplete="off"
+              {...register('guestName')}
+              className={inputClass(false)}
+            />
+          </Field>
+
+          <Field id="res-checkInDate" label="Entrada" error={errors.checkInDate?.message}>
             <input
               id="res-checkInDate"
               type="date"
@@ -263,11 +295,11 @@ export default function ReservationForm({ editing, saving, error, onSubmit, onCa
                 },
               })}
               {...field('checkInDate')}
-              className={inputClass(Boolean(errors.checkInDate))}
+              className={`${inputClass(Boolean(errors.checkInDate))} max-sm:px-1.5`}
             />
           </Field>
 
-          <Field id="res-checkOutDate" label="Fecha de salida" error={errors.checkOutDate?.message}>
+          <Field id="res-checkOutDate" label="Salida" error={errors.checkOutDate?.message}>
             <input
               id="res-checkOutDate"
               type="date"
@@ -278,17 +310,18 @@ export default function ReservationForm({ editing, saving, error, onSubmit, onCa
                   !all.checkInDate || value > all.checkInDate || 'La salida debe ser posterior a la entrada.',
               })}
               {...field('checkOutDate')}
-              className={inputClass(Boolean(errors.checkOutDate))}
+              className={`${inputClass(Boolean(errors.checkOutDate))} max-sm:px-1.5`}
             />
           </Field>
 
-          <Field id="res-numGuests" label="Número de huéspedes" error={errors.numGuests?.message}>
+          <Field id="res-numGuests" label="Huéspedes" error={errors.numGuests?.message}>
             <input
               id="res-numGuests"
               type="number"
               inputMode="numeric"
               min={1}
               step={1}
+              onWheel={(event) => event.currentTarget.blur()}
               {...register('numGuests', {
                 required: 'Ingresá la cantidad de huéspedes.',
                 validate: (value) => {
@@ -301,102 +334,156 @@ export default function ReservationForm({ editing, saving, error, onSubmit, onCa
             />
           </Field>
 
-          <Field id="res-phoneNumber" label="Teléfono (opcional)">
+          {nights !== null && (
+            <div aria-live="polite" className="col-span-2 -mt-2 text-sm lg:col-span-3">
+              {conflict ? (
+                <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
+                  La Cabaña {cabin} está ocupada del {formatDay(conflict.check_in_date)} al{' '}
+                  {formatDay(conflict.check_out_date)}
+                  {conflict.guest_name.trim() ? ` (${conflict.guest_name.trim()})` : ''}.{' '}
+                  {freeCabin !== undefined ? (
+                    <button
+                      type="button"
+                      onClick={() => setValue('cabinNumber', String(freeCabin), { shouldDirty: true })}
+                      className="font-semibold underline hover:text-amber-700"
+                    >
+                      Usar la Cabaña {freeCabin}, que está libre
+                    </button>
+                  ) : (
+                    'La otra cabaña tampoco está libre.'
+                  )}
+                </p>
+              ) : (
+                <p className="text-green-700">Cabaña {cabin} libre en esas fechas.</p>
+              )}
+            </div>
+          )}
+
+          <Field
+            id="res-phoneNumber"
+            label="Teléfono"
+            hint={<PhoneHint phone={phone} />}
+          >
             <input
               id="res-phoneNumber"
               type="tel"
               autoComplete="off"
               {...register('phoneNumber')}
+              aria-describedby="res-phoneNumber-hint"
               className={inputClass(false)}
             />
           </Field>
 
           <Field id="res-totalAmountARS" label="Monto total (ARS)" error={errors.totalAmountARS?.message}>
-            <input
-              id="res-totalAmountARS"
-              type="number"
-              inputMode="decimal"
-              min={0}
-              step="0.01"
-              {...register('totalAmountARS', {
+            <Controller
+              name="totalAmountARS"
+              control={control}
+              rules={{
                 required: 'Ingresá el monto total.',
-                validate: (value) => Number(value) >= 0 || 'El monto no puede ser negativo.',
-                onChange: () => {
-                  if (getValues('depositARS') !== '') void trigger('depositARS');
-                },
-              })}
-              {...field('totalAmountARS')}
-              className={inputClass(Boolean(errors.totalAmountARS))}
+              }}
+              render={({ field: input }) => (
+                <MoneyInput
+                  id="res-totalAmountARS"
+                  {...input}
+                  onChange={(value) => {
+                    input.onChange(value);
+                    if (getValues('depositARS') !== '') void trigger('depositARS');
+                  }}
+                  {...field('totalAmountARS')}
+                  className={inputClass(Boolean(errors.totalAmountARS))}
+                />
+              )}
             />
           </Field>
 
           <Field id="res-depositARS" label="Seña (ARS)" error={errors.depositARS?.message}>
-            <input
-              id="res-depositARS"
-              type="number"
-              inputMode="decimal"
-              min={0}
-              step="0.01"
-              {...register('depositARS', {
+            <Controller
+              name="depositARS"
+              control={control}
+              rules={{
                 required: 'Ingresá la seña (si no hay, poné 0).',
                 validate: (value, all) => {
-                  const amount = Number(value);
-                  if (amount < 0) return 'El monto no puede ser negativo.';
                   const totalAmount = toNumber(all.totalAmountARS);
-                  if (Number.isFinite(totalAmount) && amount > totalAmount) {
-                    return 'La seña no puede ser mayor al total.';
-                  }
-                  return true;
+                  return (
+                    !(Number.isFinite(totalAmount) && Number(value) > totalAmount) ||
+                    'La seña no puede ser mayor al total.'
+                  );
                 },
-              })}
-              {...field('depositARS')}
-              className={inputClass(Boolean(errors.depositARS))}
+              }}
+              render={({ field: input }) => (
+                <MoneyInput
+                  id="res-depositARS"
+                  {...input}
+                  {...field('depositARS')}
+                  className={inputClass(Boolean(errors.depositARS))}
+                />
+              )}
             />
           </Field>
 
-          <Field
-            id="res-exchangeRate"
-            label="Tipo de cambio (ARS por USD)"
-            error={errors.exchangeRate?.message}
-            hint={
-              <p className={`mt-1 text-xs ${hint.warning ? 'text-amber-700' : 'text-gray-500'}`}>
-                {hint.text}
-                {offeredRate !== null && (
-                  <>
-                    {' '}
-                    <button
-                      type="button"
-                      onClick={useCurrentRate}
-                      className="font-medium text-indigo-600 underline hover:text-indigo-800"
-                    >
-                      Usar {formatMoney(offeredRate)}
-                    </button>
-                  </>
-                )}
-              </p>
-            }
-          >
-            <input
+          {showRate ? (
+            <Field
               id="res-exchangeRate"
-              type="number"
-              inputMode="decimal"
-              min={0}
-              step="0.01"
-              {...register('exchangeRate', {
-                required: 'Ingresá el tipo de cambio.',
-                validate: (value) => Number(value) > 0 || 'El tipo de cambio tiene que ser mayor a 0.',
-                onChange: () => {
-                  rateTouched.current = true;
-                },
-              })}
-              {...field('exchangeRate')}
-              aria-describedby={errors.exchangeRate ? 'res-exchangeRate-error' : 'res-exchangeRate-hint'}
-              className={inputClass(Boolean(errors.exchangeRate))}
-            />
-          </Field>
+              label="Dólar (ARS por USD)"
+              className="col-span-2 lg:col-span-1"
+              error={errors.exchangeRate?.message}
+              hint={
+                <p className={`mt-1 text-xs ${hint.warning ? 'text-amber-700' : 'text-gray-500'}`}>
+                  {hint.text}
+                  {offeredRate !== null && (
+                    <>
+                      {' '}
+                      <button
+                        type="button"
+                        onClick={useCurrentRate}
+                        className="font-medium text-indigo-600 underline hover:text-indigo-800"
+                      >
+                        Usar {formatMoney(offeredRate)}
+                      </button>
+                    </>
+                  )}
+                </p>
+              }
+            >
+              <Controller
+                name="exchangeRate"
+                control={control}
+                rules={{
+                  required: 'Ingresá el tipo de cambio.',
+                  validate: (value) => Number(value) > 0 || 'El tipo de cambio tiene que ser mayor a 0.',
+                }}
+                render={({ field: input }) => (
+                  <MoneyInput
+                    id="res-exchangeRate"
+                    {...input}
+                    onChange={(value) => {
+                      rateTouched.current = true;
+                      setEditingRate(true);
+                      input.onChange(value);
+                    }}
+                    {...field('exchangeRate')}
+                    aria-describedby={errors.exchangeRate ? 'res-exchangeRate-error' : 'res-exchangeRate-hint'}
+                    className={inputClass(Boolean(errors.exchangeRate))}
+                  />
+                )}
+              />
+            </Field>
+          ) : (
+            <p className="col-span-2 self-end text-sm text-gray-700 lg:col-span-1 lg:pb-2">
+              Dólar: <span className="font-medium tabular-nums">{formatMoney(effectiveRate)}</span>{' '}
+              <button
+                type="button"
+                onClick={() => setEditingRate(true)}
+                className="px-1 font-medium text-indigo-600 underline hover:text-indigo-800"
+              >
+                Cambiar
+              </button>
+              <span className={`block text-xs ${hint.warning ? 'text-amber-700' : 'text-gray-500'}`}>{hint.text}</span>
+            </p>
+          )}
 
-          <Field id="res-comments" label="Comentarios" className="md:col-span-2 lg:col-span-3">
-            <textarea id="res-comments" rows={3} {...register('comments')} className={inputClass(false)} />
+          <Field id="res-comments" label="Comentarios" className="col-span-2 lg:col-span-3">
+            <textarea id="res-comments" rows={2} {...register('comments')} className={inputClass(false)} />
           </Field>
         </div>
 

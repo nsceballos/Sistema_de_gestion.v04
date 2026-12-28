@@ -358,7 +358,7 @@ export async function updateRowById(sheetName, id, data) {
 }
 
 /**
- * Elimina una fila identificada por id
+ * Elimina una fila identificada por id. Devuelve la fila eliminada, o null si no existe.
  */
 export async function deleteRowById(sheetName, id) {
   const SPREADSHEET_ID = getSpreadsheetId();
@@ -371,18 +371,18 @@ export async function deleteRowById(sheetName, id) {
     }),
   ]);
 
-  if (rows.length <= 1) return false;
+  if (rows.length <= 1) return null;
   const headers = rows[0];
   const idIndex = headers.findIndex(h => String(h).trim() === 'id');
-  if (idIndex === -1) return false;
+  if (idIndex === -1) return null;
 
   const rowIndex = rows.findIndex((row, index) => index > 0 && row[idIndex] === id);
-  if (rowIndex === -1) return false;
+  if (rowIndex === -1) return null;
 
   const sheet = spreadsheetResponse.data.sheets?.find(
     s => s.properties?.title === sheetName
   );
-  if (!sheet?.properties?.sheetId && sheet?.properties?.sheetId !== 0) return false;
+  if (!sheet?.properties?.sheetId && sheet?.properties?.sheetId !== 0) return null;
 
   await sheets.spreadsheets.batchUpdate({
     spreadsheetId: SPREADSHEET_ID,
@@ -399,13 +399,5 @@ export async function deleteRowById(sheetName, id) {
       }],
     },
   });
-  return true;
-}
-
-/**
- * Busca una fila por un campo específico
- */
-export async function findRowByField(sheetName, field, value) {
-  const rows = await getRows(sheetName);
-  return rows.find(row => row[field] === value) || null;
+  return rowToObject(headers, rows[rowIndex]);
 }

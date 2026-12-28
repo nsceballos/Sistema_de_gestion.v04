@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { SHEET_NAMES, getRows, appendRow, updateRowById, deleteRowById } from '../sheets.js';
 import { authenticateToken } from '../middleware/auth.js';
+import { readDeletedRow, restoreRow } from '../restore.js';
 import {
   normalizeReceiptInput,
   parseReceipt,
@@ -95,6 +96,24 @@ router.post('/', async (req, res) => {
   }
 });
 
+// POST /api/receipts/restore — "Deshacer" una eliminación
+router.post('/restore', async (req, res) => {
+  try {
+    const row = readDeletedRow(req.body);
+    if (!row) return res.status(400).json({ message: 'Los datos del recibo a recuperar no son válidos' });
+
+    // Si mientras tanto se emitió otro recibo con ese número, no se puede recuperar
+    const { conflict } = await restoreRow(SHEET_NAMES.RECEIPTS, row, existing =>
+      findReceiptByNumber(existing, row.number)
+    );
+    if (conflict) return res.status(409).json(buildDuplicateReceiptResponse(row.number));
+    return res.json(parseReceipt(row));
+  } catch (error) {
+    console.error('Error al recuperar recibo:', error);
+    return res.status(500).json({ message: 'Error al recuperar el recibo' });
+  }
+});
+
 // PUT /api/receipts/:id
 router.put('/:id', async (req, res) => {
   try {
@@ -130,11 +149,11 @@ router.put('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const success = await deleteRowById(SHEET_NAMES.RECEIPTS, id);
-    if (!success) {
+    const row = await deleteRowById(SHEET_NAMES.RECEIPTS, id);
+    if (!row) {
       return res.status(404).json({ message: 'Recibo no encontrado' });
     }
-    return res.json({ message: 'Recibo eliminado exitosamente' });
+    return res.json({ message: 'Recibo eliminado exitosamente', row });
   } catch (error) {
     console.error('Error al eliminar recibo:', error);
     return res.status(500).json({ message: 'Error al eliminar el recibo' });

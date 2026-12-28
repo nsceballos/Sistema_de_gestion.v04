@@ -15,8 +15,11 @@ export function removeToken(): void {
 }
 
 export function getCurrentUser(): { id: string; email: string } | null {
-  const raw = localStorage.getItem('auth_user');
-  return raw ? JSON.parse(raw) : null;
+  try {
+    return JSON.parse(localStorage.getItem('auth_user') ?? 'null');
+  } catch {
+    return null;
+  }
 }
 
 export function setCurrentUser(user: { id: string; email: string }): void {
@@ -117,6 +120,14 @@ export const authApi = {
   },
 };
 
+/** Fila tal como estaba en la planilla: se manda de vuelta para deshacer la eliminación */
+export type DeletedRow = Record<string, string | number | boolean>;
+
+interface DeleteResponse {
+  message: string;
+  row: DeletedRow;
+}
+
 // ── Guests API ─────────────────────────────────────────────────────────────
 
 export type ReservationSource = '' | 'Directo' | 'Booking' | 'Airbnb';
@@ -165,7 +176,9 @@ export const guestsApi = {
   update: (id: string, data: GuestPayload) =>
     request<Guest>(`/guests/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   delete: (id: string) =>
-    request<{ message: string }>(`/guests/${id}`, { method: 'DELETE' }),
+    request<DeleteResponse>(`/guests/${id}`, { method: 'DELETE' }),
+  restore: (row: DeletedRow) =>
+    request<Guest>('/guests/restore', { method: 'POST', body: JSON.stringify({ row }) }),
 };
 
 // ── Expenses API ───────────────────────────────────────────────────────────
@@ -191,7 +204,9 @@ export const expensesApi = {
   update: (id: string, data: ExpensePayload) =>
     request<Expense>(`/expenses/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   delete: (id: string) =>
-    request<{ message: string }>(`/expenses/${id}`, { method: 'DELETE' }),
+    request<DeleteResponse>(`/expenses/${id}`, { method: 'DELETE' }),
+  restore: (row: DeletedRow) =>
+    request<Expense>('/expenses/restore', { method: 'POST', body: JSON.stringify({ row }) }),
 };
 
 // ── Receipts API ───────────────────────────────────────────────────────────
@@ -239,5 +254,7 @@ export const receiptsApi = {
   update: (id: string, data: ReceiptPayload) =>
     request<Receipt>(`/receipts/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   delete: (id: string) =>
-    request<{ message: string }>(`/receipts/${id}`, { method: 'DELETE' }),
+    request<DeleteResponse>(`/receipts/${id}`, { method: 'DELETE' }),
+  restore: (row: DeletedRow) =>
+    request<Receipt>('/receipts/restore', { method: 'POST', body: JSON.stringify({ row }) }),
 };

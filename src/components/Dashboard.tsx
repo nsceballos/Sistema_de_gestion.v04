@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { differenceInCalendarDays, endOfMonth, format, getDaysInMonth, isValid, parseISO, startOfMonth } from 'date-fns';
+import { useMemo, useState } from 'react';
+import { endOfMonth, format, getDaysInMonth, isValid, parseISO, startOfMonth } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { BedDouble, Clock, ArrowUpCircle, ArrowDownCircle } from 'lucide-react';
-import { guestsApi, expensesApi, type Guest, type Expense } from '../lib/api';
-import { CABINS, getReservationStatus, getStatusLabel, todayISO } from '../lib/reservations';
+import { ArrowUpCircle, ArrowDownCircle } from 'lucide-react';
+import type { Guest } from '../lib/api';
+import { useData } from '../lib/dataContext';
+import { CABINS, todayISO } from '../lib/reservations';
 import { occupiedNights, type Currency } from '../lib/finance';
-import { errorMessage, formatMoney } from '../lib/format';
+import { formatMoney } from '../lib/format';
 import FinancialSummary from './finance/FinancialSummary';
+import LoadError from './LoadError';
+import Spinner from './Spinner';
+import TodayPanel from './TodayPanel';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
 
@@ -38,122 +42,21 @@ interface CabinOccupancy {
   percent: number;
 }
 
-// ─── Sub-components ────────────────────────────────────────────────────────
-
-function ReservationCard({ guest, today }: { guest: Guest; today: string }) {
-  const checkIn = parseISO(guest.check_in_date.slice(0, 10));
-  const status = getReservationStatus(guest, today);
-  const label = getStatusLabel(guest, today);
-  const daysUntil = differenceInCalendarDays(checkIn, parseISO(today));
-
-  const pillClass =
-    status === 'upcoming'
-      ? 'bg-blue-100 text-blue-700'
-      : label === 'Sale hoy'
-        ? 'bg-amber-100 text-amber-700'
-        : 'bg-green-100 text-green-700';
-
-  return (
-    <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-2">
-      <div className="flex items-center justify-between">
-        <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${pillClass}`}>
-          {label}
-        </span>
-        <span className="text-sm font-bold text-gray-700">Cabaña {guest.cabin_number}</span>
-      </div>
-      {(guest.guest_name || guest.source) && (
-        <div className="flex items-center gap-2 min-w-0">
-          {guest.guest_name && (
-            <span className="text-sm font-semibold text-gray-800 truncate">{guest.guest_name}</span>
-          )}
-          {guest.source && (
-            <span className="shrink-0 text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
-              {guest.source}
-            </span>
-          )}
-        </div>
-      )}
-      <div className="flex items-center gap-2 text-sm text-gray-600">
-        <BedDouble className="h-4 w-4 text-gray-400 shrink-0" />
-        <span>
-          {formatDate(guest.check_in_date, 'd MMM')} → {formatDate(guest.check_out_date, 'd MMM yyyy')}
-          <span className="ml-2 text-gray-400">({plural(guest.num_nights, 'noche', 'noches')})</span>
-        </span>
-      </div>
-      <div className="flex items-center justify-between text-sm">
-        <span className="text-gray-500">
-          {plural(guest.num_guests, 'huésped', 'huéspedes')}{guest.phone_number ? ` · ${guest.phone_number}` : ''}
-        </span>
-        {status === 'upcoming' && daysUntil > 0 && (
-          <span className="flex items-center gap-1 text-blue-600 text-xs shrink-0">
-            <Clock className="h-3.5 w-3.5" />
-            {daysUntil === 1 ? 'mañana' : `en ${daysUntil} días`}
-          </span>
-        )}
-      </div>
-      <div className="pt-1 border-t border-gray-100 flex justify-between text-sm">
-        <span className="text-gray-500">Total</span>
-        <span className="font-semibold text-gray-800">
-          ${fmt(guest.total_amount_usd)} USD
-        </span>
-      </div>
-    </div>
-  );
-}
-
 // ─── Main component ────────────────────────────────────────────────────────
 
-export default function Dashboard() {
-  const [guests, setGuests] = useState<Guest[]>([]);
-  const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [errors, setErrors] = useState<string[]>([]);
+interface Props {
+  onOpenReservation: (guest: Guest) => void;
+  onCreateReceipt: (guest: Guest) => void;
+}
+
+export default function Dashboard({ onOpenReservation, onCreateReceipt }: Props) {
+  const { guests: guestsData, expenses: expensesData } = useData();
+  const guests = guestsData.items;
+  const expenses = expensesData.items;
   const [currency, setCurrency] = useState<Currency>('USD');
-
-  // Se pide al servidor una sola vez al montar (y en "Reintentar"); cambiar USD/ARS no vuelve a pedir
-  const loadData = useCallback(async () => {
-    setErrors([]);
-    setLoading(true);
-
-    // Fetch independently so one failure doesn't block the other
-    const [guestsResult, expensesResult] = await Promise.allSettled([
-      guestsApi.getAll(),
-      expensesApi.getAll(),
-    ]);
-
-    const newErrors: string[] = [];
-    if (guestsResult.status === 'fulfilled') {
-      setGuests(guestsResult.value);
-    } else {
-      newErrors.push('Reservas: ' + errorMessage(guestsResult.reason, 'error desconocido'));
-    }
-    if (expensesResult.status === 'fulfilled') {
-      setExpenses(expensesResult.value);
-    } else {
-      newErrors.push('Gastos: ' + errorMessage(expensesResult.reason, 'error desconocido'));
-    }
-
-    setErrors(newErrors);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
 
   // Fecha local de hoy: si la pestaña queda abierta de un día para otro, se recalcula al renderizar
   const today = todayISO();
-
-  // ── Reservas en curso y próxima ────────────────────────────────────────
-  const { ongoing, nextReservation } = useMemo(() => {
-    const ongoingGuests = guests
-      .filter((g) => getReservationStatus(g, today) === 'ongoing')
-      .sort((a, b) => a.cabin_number - b.cabin_number);
-    const upcoming = guests
-      .filter((g) => getReservationStatus(g, today) === 'upcoming')
-      .sort((a, b) => a.check_in_date.localeCompare(b.check_in_date));
-    return { ongoing: ongoingGuests, nextReservation: upcoming[0] ?? null };
-  }, [guests, today]);
 
   // ── Ocupación del mes actual por cabaña ────────────────────────────────
   const occupancy = useMemo(() => {
@@ -173,7 +76,7 @@ export default function Dashboard() {
       id: `g-${g.id}`,
       date: g.check_in_date,
       type: 'ingreso',
-      description: `Cabaña ${g.cabin_number} · ${g.num_guests} huésp. · ${plural(g.num_nights, 'noche', 'noches')}`,
+      description: `${g.guest_name.trim() ? `${g.guest_name.trim()} · ` : ''}Cabaña ${g.cabin_number} · ${plural(g.num_nights, 'noche', 'noches')}`,
       amount_usd: g.total_amount_usd,
       amount_ars: g.total_amount_ars,
     }));
@@ -187,62 +90,25 @@ export default function Dashboard() {
       amount_ars: e.amount_ars,
     }));
 
-    // Sólo movimientos hasta hoy: las reservas futuras ya se ven en "Estado de reservas"
+    // Sólo movimientos hasta hoy: las reservas futuras ya se ven en la agenda
     return [...incomeItems, ...expenseItems]
       .filter((item) => item.date.slice(0, 10) <= today)
       .sort((a, b) => b.date.localeCompare(a.date))
       .slice(0, 12);
   }, [guests, expenses, today]);
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600" />
-      </div>
-    );
-  }
-
-  // Show errors as a banner (partial data still renders below)
-  const errorBanner = errors.length > 0 && (
-    <div className="bg-red-50 border border-red-200 rounded-xl p-4">
-      <p className="text-sm font-semibold text-red-700 mb-1">Error al cargar datos:</p>
-      {errors.map((e, i) => (
-        <p key={i} className="text-sm text-red-600">{e}</p>
-      ))}
-      <button
-        onClick={() => void loadData()}
-        className="mt-3 px-4 py-1.5 bg-red-600 text-white text-sm rounded-md hover:bg-red-700"
-      >
-        Reintentar
-      </button>
-    </div>
-  );
+  const waiting = [guestsData, expensesData].some(({ loaded, error }) => !loaded && !error);
+  if (waiting) return <Spinner />;
 
   const prefix = currency === 'USD' ? '$' : 'ARS ';
 
   return (
     <div className="space-y-5">
 
-      {errorBanner}
+      {guestsData.error && <LoadError message={guestsData.error} onRetry={() => void guestsData.load()} />}
+      {expensesData.error && <LoadError message={expensesData.error} onRetry={() => void expensesData.load()} />}
 
-      {/* ── Reservas en curso y próxima ── */}
-      <section>
-        <h2 className="text-base font-semibold text-gray-700 mb-3">Estado de reservas</h2>
-        {ongoing.length === 0 && !nextReservation ? (
-          <div className="bg-white border border-gray-200 rounded-xl p-5 text-center text-gray-400 text-sm">
-            No hay reservas activas ni próximas
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {ongoing.map((g) => (
-              <ReservationCard key={g.id} guest={g} today={today} />
-            ))}
-            {nextReservation && (
-              <ReservationCard guest={nextReservation} today={today} />
-            )}
-          </div>
-        )}
-      </section>
+      <TodayPanel guests={guests} today={today} onOpen={onOpenReservation} onCreateReceipt={onCreateReceipt} />
 
       {/* ── Ocupación del mes ── */}
       <section className="bg-white shadow-sm rounded-xl p-4 sm:p-6">

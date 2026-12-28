@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
 import type { Expense, Guest } from '../../lib/api';
 import {
   changeBetween, compareModesFor, monthsOf, monthsUntil, rangeLabel, resolveComparison, resolvePeriod, summarize, yearBefore,
@@ -9,8 +9,12 @@ import { CABINS } from '../../lib/reservations';
 import BreakdownTable from './BreakdownTable';
 import Delta from './Delta';
 import PeriodControls from './PeriodControls';
-import SummaryChart, { type ChartPoint } from './SummaryChart';
+import ErrorBoundary from '../ErrorBoundary';
+import type { ChartPoint } from './SummaryChart';
 import { money, percent } from './money';
+
+// La librería de gráficos es pesada: se baja aparte para que el panel aparezca antes
+const SummaryChart = lazy(() => import('./SummaryChart'));
 
 /** Meses que muestra el gráfico al elegir uno solo: 13, para que entre el mismo mes del año anterior */
 const CONTEXT_MONTHS = 13;
@@ -250,13 +254,17 @@ function Results({ current, compare, points, periodLabel, compareLabel, comparis
 
       {points.length > 1 && (
         <div className="mt-6">
-          <SummaryChart
-            points={points}
-            currency={currency}
-            title={singleMonth ? 'Últimos 13 meses' : 'Mes a mes'}
-            periodLabel={periodLabel}
-            compareLabel={compareLabel}
-          />
+          <ErrorBoundary>
+            <Suspense fallback={<div className="h-80" aria-hidden="true" />}>
+              <SummaryChart
+                points={points}
+                currency={currency}
+                title={singleMonth ? 'Últimos 13 meses' : 'Mes a mes'}
+                periodLabel={periodLabel}
+                compareLabel={compareLabel}
+              />
+            </Suspense>
+          </ErrorBoundary>
           <MonthlyTable points={points} currency={currency} />
         </div>
       )}

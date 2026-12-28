@@ -12,19 +12,11 @@ dotenv.config({ path: new URL('../.env', import.meta.url).pathname });
 
 const app = express();
 
-const allowedOrigins = [
-  process.env.FRONTEND_URL || 'http://localhost:5173',
-  'http://localhost:4173',
-];
-
+// La app y la API se sirven desde el mismo dominio, así que en producción no hace falta CORS.
+// Sólo se habilitan el servidor de desarrollo y FRONTEND_URL, si está configurada; a cualquier
+// otro sitio no se le mandan las cabeceras y el navegador le bloquea la respuesta.
 app.use(cors({
-  origin: (origin, callback) => {
-    if (!origin || allowedOrigins.some(o => origin === o || origin.endsWith('.vercel.app'))) {
-      callback(null, true);
-    } else {
-      callback(new Error('No permitido por CORS'));
-    }
-  },
+  origin: [process.env.FRONTEND_URL || 'http://localhost:5173', 'http://localhost:4173'],
   credentials: true,
 }));
 

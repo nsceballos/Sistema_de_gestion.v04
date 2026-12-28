@@ -2,9 +2,11 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { SHEET_NAMES, getRows, appendRow } from '../sheets.js';
 import { authenticateToken, generateToken, getJwtSecret, handleJwtConfigError } from '../middleware/auth.js';
+import { LoginLimiter, clientIp } from '../loginLimiter.js';
 import { normalizeEmail, parseAllowedEmails, isRegistrationAllowed } from '../validation.js';
 
 const router = Router();
+const loginLimiter = new LoginLimiter();
 
 const REGISTRATION_DISABLED_MESSAGE =
   'El registro de cuentas nuevas está deshabilitado. Si ya tenés cuenta, iniciá sesión. ' +
@@ -85,16 +87,28 @@ router.post('/login', async (req, res) => {
     getJwtSecret();
 
     const normalizedEmail = normalizeEmail(email);
+    const ip = clientIp(req);
+    const wait = loginLimiter.minutesBlocked(ip, normalizedEmail);
+    if (wait > 0) {
+      res.set('Retry-After', String(wait * 60));
+      return res.status(429).json({
+        message: `Demasiados intentos fallidos. Probá de nuevo en ${wait} ${wait === 1 ? 'minuto' : 'minutos'}.`,
+      });
+    }
+
     const users = await getRows(SHEET_NAMES.USERS);
     const user = users.find(u => normalizeEmail(u.email) === normalizedEmail);
     if (!user || !user.password_hash) {
+      loginLimiter.recordFailure(ip, normalizedEmail);
       return res.status(401).json({ message: 'Credenciales incorrectas' });
     }
 
     const isValid = await bcrypt.compare(password, user.password_hash);
     if (!isValid) {
+      loginLimiter.recordFailure(ip, normalizedEmail);
       return res.status(401).json({ message: 'Credenciales incorrectas' });
     }
+    loginLimiter.recordSuccess(ip, normalizedEmail);
 
     const token = generateToken(user);
     return res.json({

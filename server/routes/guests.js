@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { SHEET_NAMES, getRows, appendRow, updateRowById, deleteRowById } from '../sheets.js';
 import { authenticateToken } from '../middleware/auth.js';
+import { readDeletedRow, restoreRow } from '../restore.js';
 import {
   normalizeGuestInput,
   omitAbsentFields,
@@ -16,6 +17,25 @@ router.use(authenticateToken);
 // Ordenar por check_in_date descendente (después de normalizar: las fechas ya son YYYY-MM-DD)
 function sortByCheckIn(guests) {
   return guests.sort((a, b) => b.check_in_date.localeCompare(a.check_in_date));
+}
+
+/**
+ * Fila de estado en la hoja Reservas. Si falla (p. ej. un error momentáneo de Google), la reserva
+ * ya quedó guardada: no se informa como error, para que no se cargue dos veces.
+ */
+async function addStatusRow(guestId, now) {
+  try {
+    await appendRow(SHEET_NAMES.RESERVATIONS, {
+      id: crypto.randomUUID(),
+      guest_id: guestId,
+      status: 'Confirmada',
+      notification_sent: 'false',
+      created_at: now,
+      updated_at: now,
+    });
+  } catch (statusError) {
+    console.error(`No se pudo guardar el estado de la reserva ${guestId}:`, statusError);
+  }
 }
 
 // GET /api/guests
@@ -54,25 +74,27 @@ router.post('/', async (req, res) => {
 
     await appendRow(SHEET_NAMES.GUESTS, newGuest);
 
-    // Fila de estado en la hoja Reservas. Si falla (p. ej. un error momentáneo de Google), la reserva
-    // ya quedó guardada: se responde 201 igual, para que no se cargue dos veces.
-    try {
-      await appendRow(SHEET_NAMES.RESERVATIONS, {
-        id: crypto.randomUUID(),
-        guest_id: guestId,
-        status: 'Confirmada',
-        notification_sent: 'false',
-        created_at: now,
-        updated_at: now,
-      });
-    } catch (statusError) {
-      console.error(`No se pudo guardar el estado de la reserva ${guestId}:`, statusError);
-    }
+    await addStatusRow(guestId, now);
 
     return res.status(201).json(computeBalances(newGuest));
   } catch (error) {
     console.error('Error al crear huésped:', error);
     return res.status(500).json({ message: 'Error al registrar la reserva' });
+  }
+});
+
+// POST /api/guests/restore — "Deshacer" una eliminación
+router.post('/restore', async (req, res) => {
+  try {
+    const row = readDeletedRow(req.body);
+    if (!row) return res.status(400).json({ message: 'Los datos de la reserva a recuperar no son válidos' });
+
+    const { restored } = await restoreRow(SHEET_NAMES.GUESTS, row);
+    if (restored) await addStatusRow(row.id, new Date().toISOString());
+    return res.json(computeBalances(row));
+  } catch (error) {
+    console.error('Error al recuperar reserva:', error);
+    return res.status(500).json({ message: 'Error al recuperar la reserva' });
   }
 });
 
@@ -123,11 +145,11 @@ router.delete('/:id', async (req, res) => {
       await deleteRowById(SHEET_NAMES.RESERVATIONS, reservation.id);
     }
 
-    const success = await deleteRowById(SHEET_NAMES.GUESTS, id);
-    if (!success) {
+    const row = await deleteRowById(SHEET_NAMES.GUESTS, id);
+    if (!row) {
       return res.status(404).json({ message: 'Reserva no encontrada' });
     }
-    return res.json({ message: 'Reserva eliminada exitosamente' });
+    return res.json({ message: 'Reserva eliminada exitosamente', row });
   } catch (error) {
     console.error('Error al eliminar huésped:', error);
     return res.status(500).json({ message: 'Error al eliminar la reserva' });

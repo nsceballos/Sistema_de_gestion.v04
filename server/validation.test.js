@@ -469,17 +469,17 @@ describe('sheetUtils', () => {
     assert.deepEqual(row, [null, 'g1', '2026-12-14', null, 'Ana']);
   });
 
-  test('buildAppendRow convierte a texto y escribe vacío para null', () => {
-    assert.deepEqual(buildAppendRow(['id', 'n', 'c'], { id: 'x', n: 0, c: null }), ['x', '0', '']);
+  test('buildAppendRow guarda los números como números y escribe vacío para null', () => {
+    assert.deepEqual(buildAppendRow(['id', 'n', 'm', 'c'], { id: 'x', n: 0, m: 87.53, c: null }), ['x', 0, 87.53, '']);
   });
 
   test('buildCellUpdates sólo escribe columnas conocidas, en tramos contiguos y nunca el id', () => {
     const headers = ['id', 'a', 'b', 'mia', 'c', '', 'd'];
     const runs = buildCellUpdates(headers, { id: 'cambiado', a: 1, b: 'x', c: 3, d: 4, desconocida: 9 });
     assert.deepEqual(runs, [
-      { startIndex: 1, values: ['1', 'x'] },
-      { startIndex: 4, values: ['3'] },
-      { startIndex: 6, values: ['4'] },
+      { startIndex: 1, values: [1, 'x'] },
+      { startIndex: 4, values: [3] },
+      { startIndex: 6, values: [4] },
     ]);
   });
 

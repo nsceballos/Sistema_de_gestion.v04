@@ -1,11 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Controller, useForm } from 'react-hook-form';
 import { Plus, Edit2, Trash2 } from 'lucide-react';
 import { format, isValid, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { expensesApi, type Expense, type ExpensePayload } from '../lib/api';
+import { useData } from '../lib/dataContext';
+import { confirmDiscard, useDraft } from '../lib/drafts';
+import { useToast } from '../lib/toastContext';
 import { rateFromRecord, toUSD, useExchangeRate, type ExchangeRateStatus } from '../lib/useExchangeRate';
 import { errorMessage, formatMoney } from '../lib/format';
+import LoadError from './LoadError';
+import MoneyInput from './MoneyInput';
 
 interface ExpenseFormData {
   expenseDate: string;
@@ -39,7 +44,7 @@ const monthLabel = (month: string): string => {
 };
 
 const inputClass = (invalid: boolean) =>
-  `mt-1 block w-full rounded-md shadow-sm focus:ring-indigo-500 ${
+  `mt-1 block w-full min-w-0 rounded-md px-2.5 shadow-sm sm:px-3 focus:ring-indigo-500 ${
     invalid
       ? 'border-red-300 focus:border-red-500 focus:ring-red-500'
       : 'border-gray-300 focus:border-indigo-500'
@@ -77,21 +82,22 @@ function rateHint(
 
 export default function ExpenseTracking() {
   const {
-    register, handleSubmit, reset, setValue, clearErrors, watch,
-    formState: { errors: formErrors },
+    register, handleSubmit, reset, resetField, watch, control,
+    formState: { errors: formErrors, isDirty },
   } = useForm<ExpenseFormData>({ defaultValues: blankForm(null) });
   const { rate: liveRate, status: rateStatus, fetchedAt } = useExchangeRate();
 
   const [saving, setSaving] = useState(false);
-  const [listLoading, setListLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
-  const [expenses, setExpenses] = useState<Expense[]>([]);
   const [monthFilter, setMonthFilter] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const { items: expenses, loaded, error: loadError, load, upsert, remove } = useData().expenses;
+  const toast = useToast();
+  useDraft('expense', showForm && isDirty);
 
   const formRef = useRef<HTMLDivElement>(null);
+  const deleting = useRef(false);
   // Mientras sea true, el campo de tipo de cambio acompaña a la cotización del hook
   // (que puede llegar después de abrir el formulario). Se apaga apenas el usuario lo edita.
   const followLiveRate = useRef(true);
@@ -101,34 +107,12 @@ export default function ExpenseTracking() {
     ? rateFromRecord(editingExpense.exchange_rate, editingExpense.amount_ars, editingExpense.amount_usd)
     : null;
 
-  const fetchExpenses = useCallback(async () => {
-    try {
-      setExpenses(await expensesApi.getAll());
-    } catch (err) {
-      setError(errorMessage(err, 'Error al cargar los gastos'));
-    } finally {
-      setListLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetchExpenses();
-  }, [fetchExpenses]);
-
-  useEffect(() => {
-    if (successMessage) {
-      const timer = setTimeout(() => setSuccessMessage(null), 3000);
-      return () => clearTimeout(timer);
-    }
-  }, [successMessage]);
-
   // Cotización que llega (o se actualiza) con el formulario abierto
   useEffect(() => {
     if (showForm && followLiveRate.current && liveRate) {
-      setValue('exchangeRate', String(liveRate));
-      clearErrors('exchangeRate');
+      resetField('exchangeRate', { defaultValue: String(liveRate) });
     }
-  }, [showForm, liveRate, setValue, clearErrors]);
+  }, [showForm, liveRate, resetField]);
 
   // Llevar el formulario a la vista al abrirlo o al cambiar de gasto a editar
   useEffect(() => {
@@ -144,6 +128,7 @@ export default function ExpenseTracking() {
 
   const openNewForm = () => {
     // Con el formulario de alta abierto, el botón lo cierra; en cualquier otro caso abre uno en blanco
+    if (!confirmDiscard('expense')) return;
     if (showForm && !editingExpense) {
       closeForm();
       return;
@@ -156,6 +141,7 @@ export default function ExpenseTracking() {
   };
 
   const startEdit = (expense: Expense) => {
+    if (!confirmDiscard('expense')) return;
     const storedRate = rateFromRecord(expense.exchange_rate, expense.amount_ars, expense.amount_usd);
     const rate = storedRate ?? liveRate;
     // Se conserva la cotización con la que se cargó el gasto; sólo se usa la de hoy si no hay ninguna
@@ -186,31 +172,43 @@ export default function ExpenseTracking() {
         amount_usd: toUSD(amountARS, rate),
         description: data.description.trim(),
       };
-      if (editingId) {
-        await expensesApi.update(editingId, payload);
-      } else {
-        await expensesApi.create(payload);
-      }
-      setSuccessMessage(editingId ? '¡Gasto actualizado exitosamente!' : '¡Gasto registrado exitosamente!');
+      upsert(editingId ? await expensesApi.update(editingId, payload) : await expensesApi.create(payload));
+      toast(editingId ? 'Gasto actualizado' : 'Gasto registrado');
       closeForm();
-      await fetchExpenses();
     } catch (err) {
       setError(errorMessage(err, 'Error al guardar el gasto. Por favor intente nuevamente.'));
+      // El gasto pudo haberse guardado aunque la respuesta no llegó: la lista muestra el estado real
+      void load();
     } finally {
       setSaving(false);
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!window.confirm('¿Está seguro que desea eliminar este gasto?')) return;
-    setError(null);
+  const handleDelete = async (expense: Expense) => {
+    if (deleting.current) return;
+    if (!window.confirm(`¿Eliminar el gasto de ${expense.category}, ${formatDate(expense.expense_date)}, por ARS ${formatMoney(expense.amount_ars)}?`)) return;
+    deleting.current = true;
     try {
-      await expensesApi.delete(id);
-      setExpenses(prev => prev.filter(e => e.id !== id));
-      if (editingId === id) closeForm();
-      setSuccessMessage('Gasto eliminado exitosamente');
+      const { row } = await expensesApi.delete(expense.id);
+      remove(expense.id);
+      if (editingId === expense.id) closeForm();
+      const undo = async () => {
+        try {
+          upsert(await expensesApi.restore(row));
+          toast('Gasto recuperado');
+        } catch (err) {
+          toast(errorMessage(err, 'No se pudo recuperar el gasto'), {
+            kind: 'error',
+            action: { label: 'Reintentar', onClick: () => void undo() },
+          });
+        }
+      };
+      toast('Gasto eliminado', { action: { label: 'Deshacer', onClick: () => void undo() } });
     } catch (err) {
-      setError(errorMessage(err, 'Error al eliminar gasto'));
+      toast(errorMessage(err, 'Error al eliminar gasto'), { kind: 'error' });
+      void load();
+    } finally {
+      deleting.current = false;
     }
   };
 
@@ -272,33 +270,24 @@ export default function ExpenseTracking() {
 
   return (
     <div className="bg-white shadow rounded-lg p-4 sm:p-6">
-      {error && (
-        <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-md">
-          <p className="text-red-700">{error}</p>
-        </div>
-      )}
-      {successMessage && (
-        <div className="mb-4 p-4 bg-green-50 border border-green-200 rounded-md">
-          <p className="text-green-700">{successMessage}</p>
-        </div>
-      )}
+      {loadError && <LoadError message={loadError} onRetry={() => void load()} />}
 
       <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 mb-6">
-        <h2 className="text-2xl font-bold">Gestión de Gastos</h2>
+        <h2 className="text-2xl font-bold">Gastos</h2>
         <button
           onClick={openNewForm}
           className="flex items-center justify-center px-4 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700"
         >
           <Plus className="h-5 w-5 mr-2" />
-          Registrar nuevo gasto
+          Nuevo gasto
         </button>
       </div>
 
       {showForm && (
         <div ref={formRef} className="mb-8 p-4 sm:p-6 bg-gray-50 rounded-lg scroll-mt-20">
-          <h3 className="text-lg font-semibold mb-4">{editingExpense ? 'Editar gasto' : 'Nuevo Gasto'}</h3>
+          <h3 className="text-lg font-semibold mb-4">{editingExpense ? 'Editar gasto' : 'Nuevo gasto'}</h3>
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-6" noValidate>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-4 md:gap-x-6">
               <div>
                 <label htmlFor="expense-date" className="block text-sm font-medium text-gray-700">Fecha</label>
                 <input
@@ -325,16 +314,13 @@ export default function ExpenseTracking() {
               </div>
               <div>
                 <label htmlFor="expense-amount" className="block text-sm font-medium text-gray-700">Monto (ARS)</label>
-                <input
-                  id="expense-amount"
-                  type="number"
-                  step="0.01"
-                  inputMode="decimal"
-                  {...register('amountARS', {
-                    required: 'El monto es requerido',
-                    validate: v => (Number.isFinite(Number(v)) && Number(v) >= 0) || 'El monto no puede ser negativo',
-                  })}
-                  className={inputClass(!!formErrors.amountARS)}
+                <Controller
+                  name="amountARS"
+                  control={control}
+                  rules={{ required: 'El monto es requerido' }}
+                  render={({ field }) => (
+                    <MoneyInput id="expense-amount" {...field} className={inputClass(!!formErrors.amountARS)} />
+                  )}
                 />
                 <FieldError message={formErrors.amountARS?.message} />
                 {usdPreview !== null && (
@@ -343,26 +329,31 @@ export default function ExpenseTracking() {
               </div>
               <div>
                 <label htmlFor="expense-rate" className="block text-sm font-medium text-gray-700">
-                  Tipo de cambio (ARS por USD)
+                  Dólar (ARS por USD)
                 </label>
-                <input
-                  id="expense-rate"
-                  type="number"
-                  step="any"
-                  inputMode="decimal"
-                  {...register('exchangeRate', {
+                <Controller
+                  name="exchangeRate"
+                  control={control}
+                  rules={{
                     required: 'El tipo de cambio es requerido',
                     validate: v => Number(v) > 0 || 'El tipo de cambio debe ser mayor a 0',
-                    onChange: () => {
-                      followLiveRate.current = false;
-                    },
-                  })}
-                  className={inputClass(!!formErrors.exchangeRate)}
+                  }}
+                  render={({ field }) => (
+                    <MoneyInput
+                      id="expense-rate"
+                      {...field}
+                      onChange={value => {
+                        followLiveRate.current = false;
+                        field.onChange(value);
+                      }}
+                      className={inputClass(!!formErrors.exchangeRate)}
+                    />
+                  )}
                 />
                 <FieldError message={formErrors.exchangeRate?.message} />
                 <p className={`mt-1 text-sm ${hint.className}`}>{hint.text}</p>
               </div>
-              <div className="md:col-span-2">
+              <div className="col-span-2">
                 <label htmlFor="expense-description" className="block text-sm font-medium text-gray-700">Descripción</label>
                 <input
                   id="expense-description"
@@ -372,10 +363,15 @@ export default function ExpenseTracking() {
                 />
               </div>
             </div>
+            {error && (
+              <div role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                {error}
+              </div>
+            )}
             <div className="flex justify-end space-x-4">
               <button
                 type="button"
-                onClick={closeForm}
+                onClick={() => confirmDiscard('expense') && closeForm()}
                 className="px-4 py-2 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50"
               >
                 Cancelar
@@ -387,7 +383,7 @@ export default function ExpenseTracking() {
               >
                 {editingExpense
                   ? (saving ? 'Guardando...' : 'Guardar cambios')
-                  : (saving ? 'Registrando...' : 'Registrar Gasto')}
+                  : (saving ? 'Registrando...' : 'Registrar gasto')}
               </button>
             </div>
           </form>
@@ -439,17 +435,17 @@ export default function ExpenseTracking() {
             {expense.description && (
               <p className="mt-2 text-sm text-gray-600 break-words">{expense.description}</p>
             )}
-            <div className="mt-3 pt-3 border-t border-gray-100 flex justify-end gap-5">
+            <div className="mt-3 border-t border-gray-100 pt-1 flex justify-end gap-2">
               <button
                 onClick={() => startEdit(expense)}
-                className="flex items-center text-sm font-medium text-indigo-600 hover:text-indigo-900"
+                className="flex h-10 items-center px-2 text-sm font-medium text-indigo-600 hover:text-indigo-900"
               >
                 <Edit2 className="h-4 w-4 mr-1" />
                 Editar
               </button>
               <button
-                onClick={() => handleDelete(expense.id)}
-                className="flex items-center text-sm font-medium text-red-600 hover:text-red-900"
+                onClick={() => void handleDelete(expense)}
+                className="flex h-10 items-center px-2 text-sm font-medium text-red-600 hover:text-red-900"
               >
                 <Trash2 className="h-4 w-4 mr-1" />
                 Eliminar
@@ -459,7 +455,7 @@ export default function ExpenseTracking() {
         ))}
         {visibleExpenses.length === 0 && (
           <li className="py-8 text-center text-gray-500">
-            {listLoading ? 'Cargando gastos...' : 'No hay gastos registrados'}
+            {!loaded && !loadError ? 'Cargando gastos...' : 'No hay gastos registrados'}
           </li>
         )}
       </ul>
@@ -491,15 +487,17 @@ export default function ExpenseTracking() {
                 <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
                   <button
                     onClick={() => startEdit(expense)}
-                    className="text-indigo-600 hover:text-indigo-900"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-md text-indigo-600 hover:bg-gray-100 hover:text-indigo-900"
                     title="Editar gasto"
+                    aria-label={`Editar gasto de ${expense.category}, ${formatDate(expense.expense_date)}`}
                   >
                     <Edit2 className="h-5 w-5" />
                   </button>
                   <button
-                    onClick={() => handleDelete(expense.id)}
-                    className="text-red-600 hover:text-red-900"
+                    onClick={() => void handleDelete(expense)}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-md text-red-600 hover:bg-gray-100 hover:text-red-900"
                     title="Eliminar gasto"
+                    aria-label={`Eliminar gasto de ${expense.category}, ${formatDate(expense.expense_date)}`}
                   >
                     <Trash2 className="h-5 w-5" />
                   </button>
@@ -509,7 +507,7 @@ export default function ExpenseTracking() {
             {visibleExpenses.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-6 py-8 text-center text-gray-500">
-                  {listLoading ? 'Cargando gastos...' : 'No hay gastos registrados'}
+                  {!loaded && !loadError ? 'Cargando gastos...' : 'No hay gastos registrados'}
                 </td>
               </tr>
             )}

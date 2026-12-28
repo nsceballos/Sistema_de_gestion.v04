@@ -95,8 +95,10 @@ function hasValue(data, key) {
   return Object.prototype.hasOwnProperty.call(data, key) && data[key] !== undefined;
 }
 
+/** Los números van como números, para que las fórmulas de la planilla los puedan sumar; el resto, como texto. */
 function toCellValue(value) {
-  return value === null ? '' : String(value);
+  if (value === null) return '';
+  return typeof value === 'number' && Number.isFinite(value) ? value : String(value);
 }
 
 /**

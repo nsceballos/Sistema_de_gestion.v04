@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { SHEET_NAMES, getRows, appendRow, updateRowById, deleteRowById } from '../sheets.js';
 import { authenticateToken } from '../middleware/auth.js';
+import { readDeletedRow, restoreRow } from '../restore.js';
 import {
   normalizeExpenseInput,
   omitAbsentFields,
@@ -45,6 +46,20 @@ router.post('/', async (req, res) => {
   }
 });
 
+// POST /api/expenses/restore — "Deshacer" una eliminación
+router.post('/restore', async (req, res) => {
+  try {
+    const row = readDeletedRow(req.body);
+    if (!row) return res.status(400).json({ message: 'Los datos del gasto a recuperar no son válidos' });
+
+    await restoreRow(SHEET_NAMES.EXPENSES, row);
+    return res.json(parseExpense(row));
+  } catch (error) {
+    console.error('Error al recuperar gasto:', error);
+    return res.status(500).json({ message: 'Error al recuperar el gasto' });
+  }
+});
+
 // PUT /api/expenses/:id
 router.put('/:id', async (req, res) => {
   try {
@@ -70,25 +85,14 @@ router.put('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const success = await deleteRowById(SHEET_NAMES.EXPENSES, id);
-    if (!success) {
+    const row = await deleteRowById(SHEET_NAMES.EXPENSES, id);
+    if (!row) {
       return res.status(404).json({ message: 'Gasto no encontrado' });
     }
-    return res.json({ message: 'Gasto eliminado exitosamente' });
+    return res.json({ message: 'Gasto eliminado exitosamente', row });
   } catch (error) {
     console.error('Error al eliminar gasto:', error);
     return res.status(500).json({ message: 'Error al eliminar el gasto' });
-  }
-});
-
-// GET /api/expenses/monthly-summary
-router.get('/monthly-summary', async (req, res) => {
-  try {
-    const rows = await getRows(SHEET_NAMES.EXPENSES);
-    return res.json(rows.map(parseExpense));
-  } catch (error) {
-    console.error('Error al obtener resumen mensual de gastos:', error);
-    return res.status(500).json({ message: 'Error al cargar datos' });
   }
 });
 

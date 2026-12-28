@@ -1,6 +1,7 @@
 import type { Guest } from '../../lib/api';
 import { getReservationStatus, getStatusLabel } from '../../lib/reservations';
 import { SourceBadge, StatusPill } from './badges';
+import Comments from './Comments';
 import RowActions from './RowActions';
 import { STATUS_STYLES } from './statusStyles';
 import { formatArs, formatDay } from './utils';
@@ -9,11 +10,9 @@ interface Props {
   guests: Guest[];
   /** Fecha de hoy (YYYY-MM-DD) con la que se calcula el estado de cada reserva */
   today: string;
-  /** Deshabilita las acciones mientras hay una operación en curso */
-  busy: boolean;
   onEdit: (guest: Guest) => void;
-  onDelete: (id: string) => void;
-  onCreateReceipt?: (guest: Guest) => void;
+  onDelete: (guest: Guest) => void;
+  onCreateReceipt: (guest: Guest) => void;
 }
 
 const HEADERS: { label: string; title?: string; align?: 'right' | 'center'; sticky?: boolean }[] = [
@@ -36,7 +35,7 @@ const ALIGN = { right: 'text-right', center: 'text-center' } as const;
 const STICKY_END = 'sticky right-0 z-10';
 
 /** Listado de escritorio (md en adelante): una fila por reserva, coloreada según su estado */
-export default function ReservationTable({ guests, today, busy, onEdit, onDelete, onCreateReceipt }: Props) {
+export default function ReservationTable({ guests, today, onEdit, onDelete, onCreateReceipt }: Props) {
   return (
     <div className="hidden overflow-x-auto md:block">
       <table className="min-w-full divide-y divide-gray-200 text-sm">
@@ -74,6 +73,9 @@ export default function ReservationTable({ guests, today, busy, onEdit, onDelete
                     {name || '—'}
                   </div>
                   {phone && <div className={`text-xs ${style.subtext}`}>{phone}</div>}
+                  <div className="max-w-[14rem]">
+                    <Comments text={guest.comments} className="mt-1" />
+                  </div>
                 </td>
                 <td className="whitespace-nowrap px-2 py-3 xl:px-3">
                   <SourceBadge source={guest.source} muted={status === 'past'} />
@@ -94,7 +96,6 @@ export default function ReservationTable({ guests, today, busy, onEdit, onDelete
                 <td className={`whitespace-nowrap px-2 py-2 text-right xl:px-3 bg-inherit ${STICKY_END}`}>
                   <RowActions
                     guest={guest}
-                    disabled={busy}
                     onEdit={onEdit}
                     onDelete={onDelete}
                     onCreateReceipt={onCreateReceipt}

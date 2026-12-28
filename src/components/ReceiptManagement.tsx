@@ -2,14 +2,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import {
   ApiError,
-  guestsApi,
   receiptsApi,
   type Guest,
   type NextReceiptInfo,
   type Receipt,
   type ReceiptPayload,
 } from '../lib/api';
+import { useData } from '../lib/dataContext';
+import { confirmDiscard } from '../lib/drafts';
 import { errorMessage } from '../lib/format';
+import { useToast } from '../lib/toastContext';
+import LoadError from './LoadError';
 import { generateReceiptPdf, pdfMissingLogo } from '../lib/receiptPdf';
 import { receiptFileName } from '../lib/receipts';
 import { downloadBlob, sharePdf, type ShareResult } from '../lib/share';
@@ -26,11 +29,9 @@ interface Props {
 }
 
 export default function ReceiptManagement({ initialGuest = null, onInitialGuestConsumed }: Props) {
-  const [receipts, setReceipts] = useState<Receipt[]>([]);
-  const [receiptsLoading, setReceiptsLoading] = useState(true);
-  const [guests, setGuests] = useState<Guest[]>([]);
-  const [guestsLoading, setGuestsLoading] = useState(true);
-  const [guestsError, setGuestsError] = useState<string | null>(null);
+  const { guests: guestsData, receipts: receiptsData } = useData();
+  const { items: receipts, loaded, error: loadError, load: fetchReceipts, upsert, remove } = receiptsData;
+  const toast = useToast();
 
   const [showForm, setShowForm] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -47,9 +48,6 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
   const [retry, setRetry] = useState<{ receipt: Receipt; blob: Blob } | null>(null);
   const [deleteInProgress, setDeleteInProgress] = useState(false);
 
-  const [error, setError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
 
   const topRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLDivElement>(null);
@@ -59,38 +57,6 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
   /** PDFs ya generados (por contenido del recibo): al tocar Compartir de nuevo no hay que esperar */
   const pdfCache = useRef(new Map<string, Blob>());
 
-  const fetchReceipts = useCallback(async () => {
-    try {
-      const list = await receiptsApi.getAll();
-      setReceipts([...list].sort((a, b) => b.number - a.number));
-    } catch (err) {
-      setError(errorMessage(err, 'Error al cargar los recibos. Por favor intente nuevamente.'));
-    } finally {
-      setReceiptsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetchReceipts();
-    guestsApi
-      .getAll()
-      .then(setGuests)
-      .catch((err: unknown) => setGuestsError(errorMessage(err, 'No se pudieron cargar las reservas.')))
-      .finally(() => setGuestsLoading(false));
-  }, [fetchReceipts]);
-
-  useEffect(() => {
-    if (!successMessage) return;
-    const timer = setTimeout(() => setSuccessMessage(null), 3000);
-    return () => clearTimeout(timer);
-  }, [successMessage]);
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 4500);
-    return () => clearTimeout(timer);
-  }, [toast]);
-
   // Al abrir el formulario (nuevo / editar) se lleva la vista hasta él; scroll-mt deja lugar al header fijo
   useEffect(() => {
     if (showForm) formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -98,17 +64,18 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
 
   /** Abre el formulario de un recibo nuevo con el próximo número y los datos del hospedaje recordados */
   const openNew = useCallback(async (guest: Guest | null = null) => {
+    if (!confirmDiscard('receipt')) return;
     setOpening(true);
-    setError(null);
     setFormError(null);
     setResult(null);
     let info: NextReceiptInfo | null = null;
     try {
       info = await receiptsApi.getNext();
     } catch (err) {
-      setError(
+      toast(
         errorMessage(err, 'No se pudo consultar el próximo número') +
-          '. Podés dejar el número vacío y se asigna solo.',
+          ' Podés dejar el número vacío y se asigna solo.',
+        { kind: 'error' },
       );
     }
     setNext(info);
@@ -117,7 +84,7 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
     setShowForm(true);
     setFormKey((key) => key + 1);
     setOpening(false);
-  }, []);
+  }, [toast]);
 
   // Llegada desde una reserva: se consume una sola vez (StrictMode ejecuta los efectos dos veces)
   useEffect(() => {
@@ -128,7 +95,7 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
   }, [initialGuest, onInitialGuestConsumed, openNew]);
 
   const openEdit = (receipt: Receipt) => {
-    setError(null);
+    if (!confirmDiscard('receipt')) return;
     setFormError(null);
     setResult(null);
     setEditing(receipt);
@@ -168,7 +135,7 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
   /** Abre el menú de compartir. Se llama con el PDF ya generado para no perder el toque del usuario */
   const shareBlob = async (receipt: Receipt, blob: Blob): Promise<ShareResult> => {
     const outcome = await sharePdf(blob, receiptFileName(receipt), `Recibo ${receiptLabel(receipt.number)}`);
-    if (outcome === 'downloaded') setToast('PDF descargado: adjuntalo en WhatsApp');
+    if (outcome === 'downloaded') toast('PDF descargado: adjuntalo en WhatsApp', { kind: 'info' });
     return outcome;
   };
 
@@ -208,7 +175,7 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
       try {
         blob = await buildPdf(receipt);
       } catch (err) {
-        setError(errorMessage(err, 'No se pudo generar el PDF del recibo.'));
+        toast(errorMessage(err, 'No se pudo generar el PDF del recibo.'), { kind: 'error' });
         return;
       } finally {
         setBusyId(null);
@@ -227,14 +194,13 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
 
   const handleListDownload = async (receipt: Receipt) => {
     if (busyId) return;
-    setError(null);
     let blob = cachedPdf(receipt);
     if (!blob) {
       setBusyId(receipt.id);
       try {
         blob = await buildPdf(receipt);
       } catch (err) {
-        setError(errorMessage(err, 'No se pudo generar el PDF del recibo.'));
+        toast(errorMessage(err, 'No se pudo generar el PDF del recibo.'), { kind: 'error' });
         return;
       } finally {
         setBusyId(null);
@@ -253,11 +219,11 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
     const wasEditing = editing !== null;
     try {
       const saved = editing ? await receiptsApi.update(editing.id, payload) : await receiptsApi.create(payload);
-      setSuccessMessage(`Recibo ${receiptLabel(saved.number)} ${wasEditing ? 'actualizado' : 'generado'}`);
+      upsert(saved);
+      toast(`Recibo ${receiptLabel(saved.number)} ${wasEditing ? 'actualizado' : 'generado'}`);
       setRetry(null);
       closeForm();
       topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      void fetchReceipts();
       void prepareResult(saved);
     } catch (err) {
       // El recibo pudo haberse guardado aunque la respuesta no llegó: la lista muestra el estado real
@@ -279,16 +245,26 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
     if (!window.confirm(`¿Eliminar el recibo ${label}? El número no se reutiliza salvo que sea el último.`)) return;
 
     setDeleteInProgress(true);
-    setError(null);
     try {
-      await receiptsApi.delete(receipt.id);
-      setReceipts((prev) => prev.filter((r) => r.id !== receipt.id));
+      const { row } = await receiptsApi.delete(receipt.id);
+      remove(receipt.id);
       if (editing?.id === receipt.id) closeForm();
       if (result?.receipt.id === receipt.id) setResult(null);
       if (retry?.receipt.id === receipt.id) setRetry(null);
-      setSuccessMessage(`Recibo ${label} eliminado`);
+      const undo = async () => {
+        try {
+          upsert(await receiptsApi.restore(row));
+          toast(`Recibo ${label} recuperado`);
+        } catch (err) {
+          toast(errorMessage(err, 'No se pudo recuperar el recibo'), {
+            kind: 'error',
+            action: { label: 'Reintentar', onClick: () => void undo() },
+          });
+        }
+      };
+      toast(`Recibo ${label} eliminado`, { action: { label: 'Deshacer', onClick: () => void undo() } });
     } catch (err) {
-      setError(errorMessage(err, 'Error al eliminar el recibo'));
+      toast(errorMessage(err, 'Error al eliminar el recibo'), { kind: 'error' });
       await fetchReceipts();
     } finally {
       setDeleteInProgress(false);
@@ -297,16 +273,7 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
 
   return (
     <div ref={topRef} className="scroll-mt-20 rounded-lg bg-white p-4 shadow sm:p-6">
-      {error && (
-        <div className="mb-4 rounded-md border border-red-200 bg-red-50 p-4">
-          <p className="text-red-700">{error}</p>
-        </div>
-      )}
-      {successMessage && (
-        <div className="mb-4 rounded-md border border-green-200 bg-green-50 p-4">
-          <p className="text-green-700">{successMessage}</p>
-        </div>
-      )}
+      {loadError && <LoadError message={loadError} onRetry={() => void fetchReceipts()} />}
 
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-2xl font-bold">Recibos</h2>
@@ -337,14 +304,14 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
             key={formKey}
             editing={editing}
             next={next}
-            guests={guests}
-            guestsLoading={guestsLoading}
-            guestsError={guestsError}
+            guests={guestsData.items}
+            guestsLoading={!guestsData.loaded && guestsData.loading}
+            guestsError={guestsData.error}
             initialGuest={formGuest}
             saving={saving}
             error={formError}
             onSubmit={handleSave}
-            onCancel={closeForm}
+            onCancel={() => confirmDiscard('receipt') && closeForm()}
           />
         </div>
       )}
@@ -352,7 +319,7 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
       <h3 className="mb-3 text-lg font-semibold">Recibos emitidos</h3>
       {receipts.length === 0 ? (
         <p className="py-8 text-center text-gray-500">
-          {receiptsLoading ? 'Cargando recibos...' : 'Todavía no generaste recibos'}
+          {!loaded && !loadError ? 'Cargando recibos...' : 'Todavía no generaste recibos'}
         </p>
       ) : (
         <ReceiptList
@@ -366,15 +333,6 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
           onEdit={openEdit}
           onDelete={(receipt) => void handleDelete(receipt)}
         />
-      )}
-
-      {toast && (
-        <div
-          role="status"
-          className="fixed bottom-20 left-1/2 z-50 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-md border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800 shadow-lg md:bottom-6"
-        >
-          {toast}
-        </div>
       )}
     </div>
   );

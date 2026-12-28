@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useForm, useWatch, type Control } from 'react-hook-form';
+import { Controller, useForm, useWatch, type Control } from 'react-hook-form';
 import type { Guest, NextReceiptInfo, Receipt, ReceiptPayload } from '../../lib/api';
 import {
   RECEIPT_CONCEPT_LABELS,
@@ -10,7 +10,9 @@ import {
   formatReceiptAmount,
   type ReceiptConceptKind,
 } from '../../lib/receipts';
-import { todayISO } from '../../lib/reservations';
+import { useDraft } from '../../lib/drafts';
+import { getReservationStatus, todayISO } from '../../lib/reservations';
+import MoneyInput from '../MoneyInput';
 import { Field } from './Field';
 import { inputClass } from './inputClass';
 import ReceiptPreview from './ReceiptPreview';
@@ -54,8 +56,11 @@ interface Props {
 
 const CONCEPT_KINDS: ReceiptConceptKind[] = ['deposit', 'balance', 'total'];
 
-/** Seña por defecto; si la reserva no tiene seña, el total */
-const defaultKind = (guest: Guest): ReceiptConceptKind => (guest.deposit_ars > 0 ? 'deposit' : 'total');
+/** Qué se cobra por defecto: antes de la llegada, la seña; desde ese día, el saldo. Sin seña, el total */
+const defaultKind = (guest: Guest): ReceiptConceptKind => {
+  if (!(guest.deposit_ars > 0)) return 'total';
+  return getReservationStatus(guest) !== 'upcoming' && guest.balance_ars > 0 ? 'balance' : 'deposit';
+};
 
 /** Valores que se completan al elegir una reserva y un concepto */
 const conceptValues = (guest: Guest, kind: ReceiptConceptKind) => ({
@@ -154,8 +159,10 @@ export default function ReceiptForm({
     setValue,
     setError,
     clearErrors,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<FormValues>({ defaultValues: initialValues(editing, next, initialGuest), mode: 'onTouched' });
+
+  useDraft('receipt', isDirty);
 
   const [guestId, setGuestId] = useState(editing?.guest_id ?? initialGuest?.id ?? '');
   const [numberValue, conceptValue] = useWatch({ control, name: ['number', 'concept'] });
@@ -319,6 +326,7 @@ export default function ReceiptForm({
                 inputMode="numeric"
                 min={1}
                 step={1}
+                onWheel={(event) => event.currentTarget.blur()}
                 {...register('number', {
                   required: numberRequired ? 'Ingresá el número de recibo.' : false,
                   validate: (value) =>
@@ -343,18 +351,21 @@ export default function ReceiptForm({
             </Field>
 
             <Field id="rec-amount" label="Monto (ARS)" error={errors.amount?.message}>
-              <input
-                id="rec-amount"
-                type="number"
-                inputMode="decimal"
-                min={0}
-                step="0.01"
-                {...register('amount', {
+              <Controller
+                name="amount"
+                control={control}
+                rules={{
                   required: 'Ingresá el monto.',
                   validate: (value) => Number(value) > 0 || 'El monto tiene que ser mayor a 0.',
-                })}
-                {...field('amount')}
-                className={inputClass(Boolean(errors.amount))}
+                }}
+                render={({ field: input }) => (
+                  <MoneyInput
+                    id="rec-amount"
+                    {...input}
+                    {...field('amount')}
+                    className={inputClass(Boolean(errors.amount))}
+                  />
+                )}
               />
             </Field>
 
