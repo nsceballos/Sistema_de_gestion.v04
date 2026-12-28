@@ -18,7 +18,7 @@ export interface StatusStyle {
   swatch: string;
 }
 
-/** Finalizada = gris, en curso = verde, próxima = blanco */
+/** Finalizada = gris, en curso = verde, próxima = blanco, cancelada = gris con acento rojo */
 export const STATUS_STYLES: Record<ReservationStatus, StatusStyle> = {
   past: {
     surface: 'bg-gray-100 text-gray-500',
@@ -44,6 +44,14 @@ export const STATUS_STYLES: Record<ReservationStatus, StatusStyle> = {
     subtext: 'text-gray-500',
     swatch: 'bg-white border-gray-300',
   },
+  cancelled: {
+    surface: 'bg-gray-100 text-gray-500',
+    hover: 'hover:bg-gray-200',
+    accent: 'border-l-4 border-l-red-300',
+    cardAccent: 'border-l-4 border-l-red-300',
+    subtext: 'text-gray-500',
+    swatch: 'bg-gray-100 border-red-300',
+  },
 };
 
 export const FILTER_OPTIONS: { value: ReservationFilter; label: string }[] = [
@@ -51,6 +59,7 @@ export const FILTER_OPTIONS: { value: ReservationFilter; label: string }[] = [
   { value: 'upcoming', label: 'Próximas' },
   { value: 'ongoing', label: 'En curso' },
   { value: 'past', label: 'Finalizadas' },
+  { value: 'cancelled', label: 'Canceladas' },
 ];
 
 /** Leyenda: nombre en singular de cada estado, en el orden en que se muestran */

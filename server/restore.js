@@ -3,7 +3,7 @@ import { parseAmount } from './validation.js';
 
 const NUMERIC_FIELDS = new Set([
   'num_guests', 'num_nights', 'cabin_number', 'total_amount_usd', 'total_amount_ars', 'deposit_usd', 'deposit_ars',
-  'balance_usd', 'balance_ars', 'amount_usd', 'amount_ars', 'exchange_rate', 'number',
+  'balance_usd', 'balance_ars', 'amount_usd', 'amount_ars', 'exchange_rate', 'number', 'commission_percent', 'retained_ars',
 ]);
 
 /**

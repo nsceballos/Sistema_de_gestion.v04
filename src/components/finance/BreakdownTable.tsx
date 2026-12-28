@@ -14,10 +14,18 @@ interface Props {
 
 /** De dónde vienen los ingresos y en qué se fueron los gastos, lado a lado con el otro período */
 export default function BreakdownTable({ current, compare, currency, periodLabel, compareLabel }: Props) {
+  const byCabin = current.hasCabinExpenses || Boolean(compare?.hasCabinExpenses);
   const groups = [
     { title: 'Ingresos por cabaña', key: 'incomeByCabin' as const, total: current.income, upIsGood: true },
     { title: 'Ingresos por canal', key: 'incomeBySource' as const, total: current.income, upIsGood: true },
     { title: 'Gastos por categoría', key: 'expensesByCategory' as const, total: current.expenses, upIsGood: false },
+    // Sin gastos asignados a una cabaña, estos dos no agregan nada
+    ...(byCabin
+      ? [
+          { title: 'Gastos por cabaña (sin comisiones)', key: 'expensesByCabin' as const, total: current.expenses - current.commissions, upIsGood: false },
+          { title: 'Ganancia por cabaña', key: 'profitByCabin' as const, total: 0, upIsGood: true },
+        ]
+      : []),
   ];
   const cell = 'py-2 pl-2 text-right tabular-nums align-top';
 
@@ -39,6 +47,9 @@ export default function BreakdownTable({ current, compare, currency, periodLabel
               <tr>
                 <th scope="colgroup" colSpan={4} className="pb-1 pt-4 text-left font-semibold text-gray-800">{title}</th>
               </tr>
+              {key === 'profitByCabin' && (
+                <tr><td colSpan={4} className="pb-1 text-xs text-gray-500">Los gastos de las dos cabañas se reparten por igual.</td></tr>
+              )}
               {rows.length === 0 && (
                 <tr><td colSpan={4} className="py-2 text-gray-500">Nada cargado en este período</td></tr>
               )}
@@ -73,7 +84,7 @@ export default function BreakdownTable({ current, compare, currency, periodLabel
           );
         })}
         <tr>
-          <th scope="row" className="pt-4 text-left font-semibold text-gray-800">Ganancia</th>
+          <th scope="row" className="pt-4 text-left font-semibold text-gray-800">{byCabin ? 'Ganancia total' : 'Ganancia'}</th>
           <td className="pl-2 pt-4 text-right font-semibold tabular-nums text-gray-900">{money(current.profit, currency)}</td>
           {compare && <td className="pl-2 pt-4 text-right font-semibold tabular-nums text-gray-700">{money(compare.profit, currency)}</td>}
           {compare && <td className="hidden sm:table-cell" />}

@@ -1,7 +1,7 @@
 import { format, isValid, parseISO } from 'date-fns';
 import type { Guest, Receipt } from '../../lib/api';
 import { formatReceiptNumber } from '../../lib/receipts';
-import { getReservationStatus } from '../../lib/reservations';
+import { getReservationStatus, isActive, isPastOrCancelled } from '../../lib/reservations';
 
 /** Número de un campo de texto; NaN si está vacío (evita que '' valga 0) */
 export const toNumber = (value: string): number => (value.trim() === '' ? NaN : Number(value));
@@ -19,7 +19,7 @@ export function reservationOptionLabel(guest: Guest): string {
   const name = guest.guest_name?.trim() || '—';
   const sameYear = guest.check_in_date.slice(0, 4) === guest.check_out_date.slice(0, 4);
   const from = day(guest.check_in_date, sameYear ? 'dd/MM' : 'dd/MM/yyyy');
-  return `Cabaña ${guest.cabin_number} · ${name} · ${from} → ${day(guest.check_out_date, 'dd/MM/yyyy')}`;
+  return `Cabaña ${guest.cabin_number} · ${name} · ${from} → ${day(guest.check_out_date, 'dd/MM/yyyy')}${isActive(guest) ? '' : ' (cancelada)'}`;
 }
 
 /**
@@ -30,7 +30,7 @@ export function groupReservations(guests: Guest[], today: string): { current: Gu
   const current: Guest[] = [];
   const past: Guest[] = [];
   for (const guest of guests) {
-    (getReservationStatus(guest, today) === 'past' ? past : current).push(guest);
+    (isPastOrCancelled(getReservationStatus(guest, today)) ? past : current).push(guest);
   }
   current.sort((a, b) => a.check_in_date.localeCompare(b.check_in_date) || a.cabin_number - b.cabin_number);
   past.sort((a, b) => b.check_in_date.localeCompare(a.check_in_date) || a.cabin_number - b.cabin_number);

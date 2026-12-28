@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { Expense, Guest, Receipt } from './api';
+import type { Commission, Expense, Guest, Receipt } from './api';
 
 export interface Resource<T> {
   items: T[];
@@ -16,6 +16,8 @@ export interface Resource<T> {
 export interface AppData {
   guests: Resource<Guest>;
   expenses: Resource<Expense>;
+  /** Los canales que cobran comisión */
+  commissions: Resource<Commission>;
   /** Se piden recién al abrir la pantalla de recibos */
   receipts: Resource<Receipt>;
   refreshing: boolean;

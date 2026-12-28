@@ -151,11 +151,39 @@ export interface Guest {
   balance_ars: number;
   cabin_number: number;
   comments: string;
+  /** % que cobra el canal por esta reserva; null = el que tenga configurado el canal */
+  commission_percent: number | null;
+  /** Fecha en que se canceló; '' si está vigente */
+  cancelled_at: string;
+  /** Si se canceló, cuánto de lo cobrado no se devolvió */
+  retained_ars: number;
+  /** Cobros posteriores a la seña, del más viejo al más nuevo */
+  payments: Payment[];
+  /** Seña más cobros. balance_ars y balance_usd ya los descuentan */
+  paid_ars: number;
   created_at: string;
   updated_at: string;
 }
 
-export type GuestPayload = Omit<Guest, 'id' | 'created_at' | 'updated_at' | 'balance_usd' | 'balance_ars'> & {
+export type PaymentMethod = '' | 'Efectivo' | 'Transferencia' | 'Mercado Pago' | 'Plataforma' | 'Otro';
+
+export interface Payment {
+  id: string;
+  guest_id: string;
+  payment_date: string;
+  amount_ars: number;
+  method: PaymentMethod;
+  note: string;
+  created_at: string;
+}
+
+export type PaymentPayload = Pick<Payment, 'payment_date' | 'amount_ars' | 'method' | 'note'>;
+
+export type GuestPayload = Omit<
+  Guest,
+  | 'id' | 'created_at' | 'updated_at' | 'balance_usd' | 'balance_ars'
+  | 'payments' | 'paid_ars' | 'cancelled_at' | 'retained_ars'
+> & {
   /** Guardar aunque se superponga con otra reserva de la misma cabaña */
   allow_overlap?: boolean;
 };
@@ -176,9 +204,30 @@ export const guestsApi = {
   update: (id: string, data: GuestPayload) =>
     request<Guest>(`/guests/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   delete: (id: string) =>
-    request<DeleteResponse>(`/guests/${id}`, { method: 'DELETE' }),
-  restore: (row: DeletedRow) =>
-    request<Guest>('/guests/restore', { method: 'POST', body: JSON.stringify({ row }) }),
+    request<DeleteResponse & { payments: DeletedRow[] }>(`/guests/${id}`, { method: 'DELETE' }),
+  restore: (row: DeletedRow, payments: DeletedRow[]) =>
+    request<Guest>('/guests/restore', { method: 'POST', body: JSON.stringify({ row, payments }) }),
+
+  addPayment: (id: string, data: PaymentPayload) =>
+    request<{ guest: Guest; payment: Payment }>(`/guests/${id}/payments`, { method: 'POST', body: JSON.stringify(data) }),
+  deletePayment: (id: string, paymentId: string) =>
+    request<{ guest: Guest }>(`/guests/${id}/payments/${paymentId}`, { method: 'DELETE' }),
+  /** Marca como cobrado el saldo de varias reservas finalizadas */
+  settle: (ids: string[]) =>
+    request<{ guests: Guest[]; payment_ids: string[] }>('/guests/settle', {
+      method: 'POST',
+      body: JSON.stringify({ guest_ids: ids }),
+    }),
+  undoSettle: (paymentIds: string[]) =>
+    request<{ guests: Guest[] }>('/guests/settle/undo', {
+      method: 'POST',
+      body: JSON.stringify({ payment_ids: paymentIds }),
+    }),
+
+  cancel: (id: string, data: { retained_ars: number; cancelled_at: string }) =>
+    request<Guest>(`/guests/${id}/cancel`, { method: 'POST', body: JSON.stringify(data) }),
+  reactivate: (id: string, allowOverlap = false) =>
+    request<Guest>(`/guests/${id}/reactivate`, { method: 'POST', body: JSON.stringify({ allow_overlap: allowOverlap }) }),
 };
 
 // ── Expenses API ───────────────────────────────────────────────────────────
@@ -192,6 +241,10 @@ export interface Expense {
   /** ARS por USD usado al calcular amount_usd (0 = desconocido) */
   exchange_rate: number;
   description: string;
+  /** null si es de las dos cabañas */
+  cabin_number: number | null;
+  /** Se repite todos los meses */
+  recurring: boolean;
   created_at: string;
 }
 
@@ -207,6 +260,20 @@ export const expensesApi = {
     request<DeleteResponse>(`/expenses/${id}`, { method: 'DELETE' }),
   restore: (row: DeletedRow) =>
     request<Expense>('/expenses/restore', { method: 'POST', body: JSON.stringify({ row }) }),
+};
+
+// ── Commissions API ────────────────────────────────────────────────────────
+
+/** Comisión que descuenta un canal del total de cada reserva. En los demás, el monto cargado es el final */
+export interface Commission {
+  id: 'Booking';
+  percent: number;
+}
+
+export const commissionsApi = {
+  getAll: () => request<Commission[]>('/commissions'),
+  save: ({ id, percent }: Commission) =>
+    request<Commission>(`/commissions/${id}`, { method: 'PUT', body: JSON.stringify({ percent }) }),
 };
 
 // ── Receipts API ───────────────────────────────────────────────────────────

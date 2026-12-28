@@ -5,7 +5,7 @@ import interactionPlugin from '@fullcalendar/interaction';
 import type { EventInput } from '@fullcalendar/core';
 import esLocale from '@fullcalendar/core/locales/es';
 import type { Guest } from '../lib/api';
-import { getReservationStatus, todayISO } from '../lib/reservations';
+import { getReservationStatus, isActive, todayISO } from '../lib/reservations';
 
 interface Props {
   guests: Guest[];
@@ -35,7 +35,7 @@ export default function ReservationCalendar({ guests, onSelect, onDayClick }: Pr
 
   const events = useMemo<EventInput[]>(
     () =>
-      guests.map((guest) => {
+      guests.filter(isActive).map((guest) => {
         const name = guest.guest_name?.trim();
         const isCabin1 = guest.cabin_number === 1;
         return {

@@ -1,6 +1,7 @@
 import type { Guest } from '../../lib/api';
 import { getReservationStatus, getStatusLabel } from '../../lib/reservations';
 import { SourceBadge, StatusPill } from './badges';
+import BalanceCell from './BalanceCell';
 import Comments from './Comments';
 import RowActions from './RowActions';
 import { STATUS_STYLES } from './statusStyles';
@@ -13,6 +14,9 @@ interface Props {
   onEdit: (guest: Guest) => void;
   onDelete: (guest: Guest) => void;
   onCreateReceipt: (guest: Guest) => void;
+  onReactivate: (guest: Guest) => void;
+  /** Abre la ficha para registrar un cobro */
+  onCollect: (guest: Guest) => void;
 }
 
 const HEADERS: { label: string; title?: string; align?: 'right' | 'center'; sticky?: boolean }[] = [
@@ -35,7 +39,7 @@ const ALIGN = { right: 'text-right', center: 'text-center' } as const;
 const STICKY_END = 'sticky right-0 z-10';
 
 /** Listado de escritorio (md en adelante): una fila por reserva, coloreada según su estado */
-export default function ReservationTable({ guests, today, onEdit, onDelete, onCreateReceipt }: Props) {
+export default function ReservationTable({ guests, today, onEdit, onDelete, onCreateReceipt, onReactivate, onCollect }: Props) {
   return (
     <div className="hidden overflow-x-auto md:block">
       <table className="min-w-full divide-y divide-gray-200 text-sm">
@@ -86,12 +90,8 @@ export default function ReservationTable({ guests, today, onEdit, onDelete, onCr
                 <td className="whitespace-nowrap px-2 py-3 xl:px-3 text-center tabular-nums">{guest.num_guests}</td>
                 <td className="whitespace-nowrap px-2 py-3 xl:px-3 text-right tabular-nums">{formatArs(guest.total_amount_ars)}</td>
                 <td className="whitespace-nowrap px-2 py-3 xl:px-3 text-right tabular-nums">{formatArs(guest.deposit_ars)}</td>
-                <td
-                  className={`whitespace-nowrap px-2 py-3 xl:px-3 text-right tabular-nums ${
-                    guest.balance_ars > 0 ? 'font-semibold' : ''
-                  }`}
-                >
-                  {formatArs(guest.balance_ars)}
+                <td className="whitespace-nowrap px-2 py-3 xl:px-3 text-right tabular-nums">
+                  <BalanceCell guest={guest} onCollect={onCollect} />
                 </td>
                 <td className={`whitespace-nowrap px-2 py-2 text-right xl:px-3 bg-inherit ${STICKY_END}`}>
                   <RowActions
@@ -99,6 +99,7 @@ export default function ReservationTable({ guests, today, onEdit, onDelete, onCr
                     onEdit={onEdit}
                     onDelete={onDelete}
                     onCreateReceipt={onCreateReceipt}
+                    onReactivate={onReactivate}
                   />
                 </td>
               </tr>

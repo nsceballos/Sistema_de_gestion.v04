@@ -40,7 +40,7 @@ Esta aplicación usa **Google Sheets** como base de datos para almacenar usuario
 3. Asígnale el rol **Editor**
 4. Haz clic en **Enviar**
 
-La aplicación creará automáticamente las hojas necesarias (`Usuarios`, `Huespedes`, `Gastos`, `Reservas` y `Recibos`) la primera vez que arranque.
+La aplicación creará automáticamente las hojas necesarias (`Usuarios`, `Huespedes`, `Gastos`, `Reservas`, `Recibos`, `Pagos` y `Comisiones`) la primera vez que arranque.
 
 ---
 
@@ -153,6 +153,8 @@ La aplicación crea y gestiona automáticamente estas hojas:
 | **Gastos** | Registro de gastos operativos por categoría |
 | **Reservas** | Estado de las reservas vinculadas a huéspedes |
 | **Recibos** | Recibos de reserva emitidos: número correlativo, fecha, huésped, monto, concepto y datos del hospedaje |
+| **Pagos** | Cobros de cada reserva posteriores a la seña (`guest_id` es el `id` de la fila en `Huespedes`) |
+| **Comisiones** | Porcentaje que descuenta Booking. Vacía = 15 %; se completa al cambiarlo desde la app |
 
 ### Columnas nuevas (se agregan solas)
 
@@ -167,7 +169,12 @@ Columnas agregadas en esta versión:
 | **Huespedes** | `guest_name` | Nombre del huésped |
 | **Huespedes** | `source` | Canal de la reserva: `Directo`, `Booking`, `Airbnb` o vacío |
 | **Huespedes** | `exchange_rate` | Pesos por dólar usados al calcular los montos en USD (0 = desconocido, reservas viejas) |
+| **Huespedes** | `commission_percent` | Comisión de esa reserva (%). Vacío = la de la hoja `Comisiones` |
+| **Huespedes** | `cancelled_at` | Fecha en que se canceló; vacío si está vigente |
+| **Huespedes** | `retained_ars` | Si se canceló, cuánto de lo cobrado no se devolvió |
 | **Gastos** | `exchange_rate` | Pesos por dólar usados al calcular el monto en USD |
+| **Gastos** | `cabin_number` | Cabaña del gasto; vacío si es de las dos |
+| **Gastos** | `recurring` | `mensual` si se repite todos los meses |
 
 ### Hoja `Recibos`
 

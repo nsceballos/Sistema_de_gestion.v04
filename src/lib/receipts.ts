@@ -1,6 +1,6 @@
 import { format, isValid, parseISO } from 'date-fns';
-import type { Guest, Receipt } from './api';
-import { formatMoney } from './format';
+import type { Guest, Payment, Receipt } from './api';
+import { formatMoney } from './format.ts';
 
 /** Verde del encabezado y el pie del recibo */
 export const RECEIPT_GREEN = '#7e9474';
@@ -48,28 +48,40 @@ export function buildReservationDetail(
 }
 
 /** Qué se está cobrando de una reserva */
-export type ReceiptConceptKind = 'deposit' | 'balance' | 'total';
+export type ReceiptConceptKind = 'deposit' | 'balance' | 'total' | 'partial';
 
 export const RECEIPT_CONCEPT_LABELS: Record<ReceiptConceptKind, string> = {
   deposit: 'Seña',
   balance: 'Saldo',
   total: 'Total',
+  partial: 'Pago parcial',
 };
 
 /** "Pago seña reserva Cabaña 1" */
 export function buildConcept(kind: ReceiptConceptKind, cabinNumber: number): string {
-  const what = kind === 'deposit' ? 'seña' : kind === 'balance' ? 'saldo' : 'total';
+  const what = { deposit: 'seña', balance: 'saldo', total: 'total', partial: 'parcial' }[kind];
   return `Pago ${what} reserva Cabaña ${cabinNumber}`;
 }
 
 /** Monto en ARS que corresponde a cada concepto de una reserva */
 export function conceptAmount(
-  kind: ReceiptConceptKind,
+  kind: Exclude<ReceiptConceptKind, 'partial'>,
   guest: Pick<Guest, 'deposit_ars' | 'balance_ars' | 'total_amount_ars'>,
 ): number {
   if (kind === 'deposit') return guest.deposit_ars;
-  if (kind === 'balance') return guest.balance_ars;
+  // Con el saldo ya cobrado, el recibo es por lo que se pagó después de la seña
+  if (kind === 'balance') return guest.balance_ars > 0 ? guest.balance_ars : guest.total_amount_ars - guest.deposit_ars;
   return guest.total_amount_ars;
+}
+
+/** Qué dice el recibo de un cobro: el que completa el pago es el saldo (o el total, si no hubo otro) */
+export function paymentConcept(
+  guest: Pick<Guest, 'total_amount_ars' | 'balance_ars' | 'payments'>,
+  payment: Pick<Payment, 'id' | 'amount_ars'>,
+): ReceiptConceptKind {
+  if (payment.amount_ars >= guest.total_amount_ars) return 'total';
+  const last = guest.payments[guest.payments.length - 1];
+  return guest.balance_ars <= 0 && last?.id === payment.id ? 'balance' : 'partial';
 }
 
 /** "Recibo-0053-Victor.pdf" (sin tildes ni espacios, para que WhatsApp lo muestre bien) */

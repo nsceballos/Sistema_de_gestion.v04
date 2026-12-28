@@ -1,6 +1,7 @@
 import type { Guest } from '../../lib/api';
 import { getReservationStatus, getStatusLabel } from '../../lib/reservations';
 import { SourceBadge, StatusPill } from './badges';
+import BalanceCell from './BalanceCell';
 import Comments from './Comments';
 import RowActions from './RowActions';
 import { STATUS_STYLES } from './statusStyles';
@@ -13,10 +14,13 @@ interface Props {
   onEdit: (guest: Guest) => void;
   onDelete: (guest: Guest) => void;
   onCreateReceipt: (guest: Guest) => void;
+  onReactivate: (guest: Guest) => void;
+  /** Abre la ficha para registrar un cobro */
+  onCollect?: (guest: Guest) => void;
 }
 
 /** Tarjeta de una reserva, con los mismos colores que la tabla */
-export default function ReservationCard({ guest, today, onEdit, onDelete, onCreateReceipt }: Props) {
+export default function ReservationCard({ guest, today, onEdit, onDelete, onCreateReceipt, onReactivate, onCollect }: Props) {
   const status = getReservationStatus(guest, today);
   const style = STATUS_STYLES[status];
   const name = guest.guest_name?.trim();
@@ -35,7 +39,7 @@ export default function ReservationCard({ guest, today, onEdit, onDelete, onCrea
           {phone && <p className={`text-xs ${style.subtext}`}>{phone}</p>}
         </div>
         <div className="-mr-1 -mt-1 shrink-0">
-          <RowActions guest={guest} onEdit={onEdit} onDelete={onDelete} onCreateReceipt={onCreateReceipt} large />
+          <RowActions guest={guest} onEdit={onEdit} onDelete={onDelete} onCreateReceipt={onCreateReceipt} onReactivate={onReactivate} large />
         </div>
       </div>
 
@@ -60,7 +64,7 @@ export default function ReservationCard({ guest, today, onEdit, onDelete, onCrea
         </div>
         <div>
           <dt className={`text-xs ${style.subtext}`}>Saldo (ARS)</dt>
-          <dd className={`tabular-nums ${guest.balance_ars > 0 ? 'font-semibold' : ''}`}>{formatArs(guest.balance_ars)}</dd>
+          <dd className="tabular-nums"><BalanceCell guest={guest} onCollect={onCollect} /></dd>
         </div>
       </dl>
     </div>

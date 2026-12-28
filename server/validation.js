@@ -108,6 +108,29 @@ function readNonNegativeNumber(raw, label, { defaultValue = 0 } = {}) {
   return { value };
 }
 
+/** Porcentaje entre 0 y 100, con dos decimales. Vacío → null ("sin definir", distinto de 0) */
+export function readPercent(raw) {
+  if (isBlank(raw)) return { value: null };
+  const value = toNumberStrict(raw);
+  if (!Number.isFinite(value) || value < 0 || value > 100) {
+    return { error: 'La comisión tiene que ser un porcentaje entre 0 y 100.' };
+  }
+  return { value: Math.round(value * 100) / 100 };
+}
+
+/** Canales que descuentan una comisión del monto cargado, y cuánto si no se configuró otra cosa */
+export const DEFAULT_COMMISSIONS = { Booking: 15 };
+
+/** Comisión vigente de cada canal: la de la hoja Comisiones o, si no hay, la de siempre */
+export function readCommissions(rows) {
+  return Object.entries(DEFAULT_COMMISSIONS).map(([id, fallback]) => {
+    const row = (rows || []).find(r => toText(r.id) === id && !isBlank(r.percent));
+    return { id, percent: row ? parseAmount(row.percent) : fallback };
+  });
+}
+
+const roundCents = value => Math.round(value * 100) / 100;
+
 // ── Reservas ────────────────────────────────────────────────────────────────
 
 /** Número de cabaña tal como lo muestra la app (las filas viejas sin cabaña cuentan como la 1). */
@@ -166,6 +189,8 @@ export function normalizeGuestInput(body) {
     if (result.error) return { error: result.error };
     amounts[field] = result.value;
   }
+  const commission = readPercent(input.commission_percent);
+  if (commission.error) return { error: commission.error };
   if (amounts.deposit_ars > amounts.total_amount_ars) {
     return { error: 'La seña no puede ser mayor que el total de la reserva.' };
   }
@@ -180,6 +205,7 @@ export function normalizeGuestInput(body) {
       guest_name: toText(input.guest_name),
       source,
       exchange_rate: amounts.exchange_rate,
+      commission_percent: commission.value,
       check_in_date: checkIn,
       check_out_date: checkOut,
       num_guests: guests,
@@ -201,8 +227,8 @@ export function normalizeGuestInput(body) {
  * Campos que, en un PUT, se conservan si el cliente no los manda (por ejemplo una pestaña con
  * una versión vieja de la app abierta): así no se borra el nombre, el canal ni el tipo de cambio.
  */
-export const GUEST_FIELDS_KEPT_IF_ABSENT = ['guest_name', 'source', 'exchange_rate'];
-export const EXPENSE_FIELDS_KEPT_IF_ABSENT = ['exchange_rate'];
+export const GUEST_FIELDS_KEPT_IF_ABSENT = ['guest_name', 'source', 'exchange_rate', 'commission_percent'];
+export const EXPENSE_FIELDS_KEPT_IF_ABSENT = ['exchange_rate', 'cabin_number', 'recurring'];
 
 /** Copia de `value` sin los campos de `fields` que no vienen en el cuerpo original. */
 export function omitAbsentFields(value, body, fields) {
@@ -214,6 +240,9 @@ export function omitAbsentFields(value, body, fields) {
   return result;
 }
 
+/** Una reserva cancelada tiene la fecha en que se canceló */
+export const isCancelled = guest => !isBlank(guest?.cancelled_at);
+
 /** Dos rangos [entrada, salida) se superponen. La salida de uno el mismo día que la entrada del otro NO es superposición. */
 export function rangesOverlap(aIn, aOut, bIn, bOut) {
   return aIn < bOut && bIn < aOut;
@@ -221,13 +250,14 @@ export function rangesOverlap(aIn, aOut, bIn, bOut) {
 
 /**
  * Busca otra reserva de la misma cabaña que se superponga con `candidate`.
- * `excludeId` permite ignorar la propia reserva al editarla. Las filas con fechas inválidas se ignoran.
+ * `excludeId` permite ignorar la propia reserva al editarla. Las filas con fechas inválidas y las
+ * reservas canceladas se ignoran.
  * Si hay varias, devuelve la de entrada más temprana.
  */
 export function findOverlap(candidate, guests, { excludeId } = {}) {
   const cabin = Number(candidate.cabin_number);
   const conflicts = (guests || []).filter(g => {
-    if (!g || (excludeId !== undefined && g.id === excludeId)) return false;
+    if (!g || (excludeId !== undefined && g.id === excludeId) || isCancelled(g)) return false;
     if (toCabinNumber(g.cabin_number) !== cabin) return false;
     const gIn = toDateKey(g.check_in_date);
     const gOut = toDateKey(g.check_out_date);
@@ -259,8 +289,11 @@ export function buildOverlapResponse(conflict) {
   };
 }
 
-/** Normaliza una fila de la hoja Huespedes al formato que devuelve la API (incluye saldos calculados). */
-export function computeBalances(guest) {
+/**
+ * Normaliza una fila de la hoja Huespedes al formato que devuelve la API. `payments` son los cobros
+ * posteriores a la seña: el saldo es el total menos la seña y menos esos cobros.
+ */
+export function computeBalances(guest, payments = []) {
   const totalARS = parseAmount(guest.total_amount_ars);
   const depositARS = parseAmount(guest.deposit_ars);
   const totalUSD = parseAmount(guest.total_amount_usd);
@@ -268,12 +301,20 @@ export function computeBalances(guest) {
   const checkIn = readDate(guest.check_in_date);
   const checkOut = readDate(guest.check_out_date);
   const nights = computeNights(toDateKey(checkIn), toDateKey(checkOut));
+  const paidLater = payments.reduce((sum, payment) => sum + payment.amount_ars, 0);
+  const paidARS = roundCents(depositARS + paidLater);
+  const balanceARS = roundCents(totalARS - paidARS);
   return {
     ...guest,
     id: toText(guest.id),
     guest_name: toText(guest.guest_name),
     source: normalizeSource(guest.source) ?? '',
     exchange_rate: parseAmount(guest.exchange_rate),
+    commission_percent: isBlank(guest.commission_percent) ? null : parseAmount(guest.commission_percent),
+    cancelled_at: readDate(guest.cancelled_at),
+    retained_ars: parseAmount(guest.retained_ars),
+    payments,
+    paid_ars: paidARS,
     check_in_date: checkIn,
     check_out_date: checkOut,
     phone_number: guest.phone_number === undefined || guest.phone_number === null ? '' : String(guest.phone_number),
@@ -282,8 +323,9 @@ export function computeBalances(guest) {
     total_amount_usd: totalUSD,
     deposit_ars: depositARS,
     deposit_usd: depositUSD,
-    balance_ars: totalARS - depositARS,
-    balance_usd: totalUSD - depositUSD,
+    balance_ars: balanceARS,
+    // Los cobros se registran en pesos: el saldo en dólares es la parte del total que falta cobrar
+    balance_usd: paidLater === 0 ? totalUSD - depositUSD : totalARS > 0 ? roundCents((totalUSD * balanceARS) / totalARS) : 0,
     num_guests: parseInt(guest.num_guests, 10) || 0,
     num_nights: nights !== null && nights > 0 ? nights : parseInt(guest.num_nights, 10) || 0,
     cabin_number: toCabinNumber(guest.cabin_number),
@@ -292,7 +334,79 @@ export function computeBalances(guest) {
   };
 }
 
+// ── Cobros ──────────────────────────────────────────────────────────────────
+
+export const PAYMENT_METHODS = ['', 'Efectivo', 'Transferencia', 'Mercado Pago', 'Plataforma', 'Otro'];
+
+/** Diferencia que se tolera al comparar montos (redondeo de centavos) */
+const CENT = 0.01;
+
+/** Valida el cuerpo de POST /api/guests/:id/payments contra el saldo de la reserva. */
+export function normalizePaymentInput(body, guest) {
+  const input = body && typeof body === 'object' ? body : {};
+  const date = toText(input.payment_date);
+  if (!isValidDateString(date)) return { error: 'La fecha del cobro no es válida.' };
+  const amount = roundCents(toNumberStrict(input.amount_ars));
+  if (!Number.isFinite(amount) || amount <= 0) return { error: 'El monto del cobro tiene que ser mayor a 0.' };
+  if (isCancelled(guest)) return { error: 'La reserva está cancelada: no se pueden registrar cobros.' };
+  if (amount > guest.balance_ars + CENT) {
+    return {
+      error: guest.balance_ars > 0
+        ? `El cobro no puede superar el saldo de la reserva ($${guest.balance_ars.toLocaleString('es-AR')}).`
+        : 'La reserva ya está cobrada por completo.',
+    };
+  }
+  const method = toText(input.method);
+  if (!PAYMENT_METHODS.includes(method)) return { error: 'La forma de pago no es válida.' };
+  return { value: { payment_date: date, amount_ars: amount, method, note: toText(input.note) } };
+}
+
+/** Normaliza una fila de la hoja Pagos. */
+export function parsePayment(row) {
+  return {
+    ...row,
+    id: toText(row.id),
+    guest_id: toText(row.guest_id),
+    payment_date: readDate(row.payment_date),
+    amount_ars: parseAmount(row.amount_ars),
+    method: toText(row.method),
+    note: toText(row.note),
+    created_at: toText(row.created_at),
+  };
+}
+
+/** Cobros agrupados por reserva, del más viejo al más nuevo: Map id de reserva → cobros. */
+export function groupPayments(rows) {
+  const groups = new Map();
+  for (const payment of (rows || []).map(parsePayment)) {
+    if (!groups.has(payment.guest_id)) groups.set(payment.guest_id, []);
+    groups.get(payment.guest_id).push(payment);
+  }
+  for (const list of groups.values()) {
+    list.sort((a, b) => a.payment_date.localeCompare(b.payment_date) || a.created_at.localeCompare(b.created_at));
+  }
+  return groups;
+}
+
+/** Al bajar el total o subir la seña, lo ya cobrado no puede quedar por encima del total. */
+export function checkPaidWithinTotal(value, payments) {
+  const later = payments.reduce((sum, payment) => sum + payment.amount_ars, 0);
+  if (later === 0 || value.deposit_ars + later <= value.total_amount_ars + CENT) return null;
+  return `La reserva ya tiene $${later.toLocaleString('es-AR')} cobrados además de la seña: el total no puede ser menor que lo cobrado. Si un cobro está mal, eliminalo primero.`;
+}
+
+/** Cuánto de lo cobrado queda para el dueño al cancelar. Devuelve { value } o { error }. */
+export function normalizeRetained(raw, guest) {
+  const { value, error } = readNonNegativeNumber(raw, 'El monto que te queda');
+  if (error) return { error };
+  if (value > guest.paid_ars + CENT) return { error: 'No te puede quedar más de lo que se cobró.' };
+  return { value: roundCents(value) };
+}
+
 // ── Gastos ──────────────────────────────────────────────────────────────────
+
+/** Lo que se escribe en la columna `recurring` de los gastos que se repiten todos los meses */
+const RECURRING_MONTHLY = 'mensual';
 
 /** Valida y normaliza el cuerpo de POST/PUT /api/expenses. Devuelve { value } o { error }. */
 export function normalizeExpenseInput(body) {
@@ -320,6 +434,11 @@ export function normalizeExpenseInput(body) {
     amounts[field] = result.value;
   }
 
+  const cabin = isBlank(input.cabin_number) ? null : toNumberStrict(input.cabin_number);
+  if (cabin !== null && !CABINS.includes(cabin)) {
+    return { error: `La cabaña del gasto tiene que ser ${CABINS.join(' o ')}, o quedar vacía si es de las dos.` };
+  }
+
   return {
     value: {
       expense_date: expenseDate,
@@ -328,6 +447,8 @@ export function normalizeExpenseInput(body) {
       amount_ars: amounts.amount_ars,
       exchange_rate: amounts.exchange_rate,
       description: isBlank(input.description) ? '' : String(input.description).trim(),
+      cabin_number: cabin,
+      recurring: input.recurring === true ? RECURRING_MONTHLY : '',
     },
   };
 }
@@ -343,6 +464,8 @@ export function parseExpense(row) {
     amount_ars: parseAmount(row.amount_ars),
     amount_usd: parseAmount(row.amount_usd),
     exchange_rate: parseAmount(row.exchange_rate),
+    cabin_number: CABINS.includes(Number(row.cabin_number)) ? Number(row.cabin_number) : null,
+    recurring: toText(row.recurring).toLowerCase() === RECURRING_MONTHLY,
     created_at: toText(row.created_at),
   };
 }

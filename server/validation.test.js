@@ -310,6 +310,8 @@ describe('gastos', () => {
       amount_ars: 15000,
       exchange_rate: 1200,
       description: 'Productos',
+      cabin_number: null,
+      recurring: '',
     });
   });
 

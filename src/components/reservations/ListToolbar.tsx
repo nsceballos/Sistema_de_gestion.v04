@@ -42,7 +42,7 @@ export default function ListToolbar({ filter, onFilterChange, counts, search, on
         aria-label="Filtrar reservas por estado"
         className="grid grid-cols-2 gap-1 self-stretch rounded-lg bg-gray-100 p-1 min-[480px]:inline-flex min-[480px]:self-start"
       >
-        {FILTER_OPTIONS.map(({ value, label }) => {
+        {FILTER_OPTIONS.filter(({ value }) => value !== 'cancelled' || counts.cancelled > 0 || filter === value).map(({ value, label }) => {
           const active = filter === value;
           return (
             <button

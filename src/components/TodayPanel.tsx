@@ -66,16 +66,19 @@ function Movement({ guest, type, onOpen, onCreateReceipt }: MovementProps) {
         </span>
       </button>
       <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-        <p className="mr-auto text-sm sm:mr-2 sm:text-right">
-          {guest.balance_ars > 0 ? (
-            <>
-              <span className="block text-xs text-gray-600">Saldo a cobrar</span>
-              <span className="font-semibold tabular-nums text-gray-900">${formatArs(guest.balance_ars)}</span>
-            </>
-          ) : (
-            <span className="text-green-700">Sin saldo</span>
-          )}
-        </p>
+        {guest.balance_ars > 0 ? (
+          <button
+            type="button"
+            onClick={() => onOpen(guest)}
+            aria-label={`Registrar cobro de ${nameOf(guest)}: $${formatArs(guest.balance_ars)}`}
+            className="mr-auto rounded text-left text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 sm:mr-2 sm:text-right"
+          >
+            <span className="block text-xs text-gray-600">Saldo a cobrar</span>
+            <span className="font-semibold tabular-nums text-indigo-700 underline">${formatArs(guest.balance_ars)}</span>
+          </button>
+        ) : (
+          <p className="mr-auto text-sm font-medium text-green-700 sm:mr-2">Cobrada</p>
+        )}
         <button
           type="button"
           onClick={() => openWhatsApp(guest)}

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
-import type { Expense, Guest } from '../../lib/api';
+import type { Commission, Expense, Guest } from '../../lib/api';
 import {
   changeBetween, compareModesFor, monthsOf, monthsUntil, rangeLabel, resolveComparison, resolvePeriod, summarize, yearBefore,
   type CompareMode, type Currency, type DateRange, type FinancialSummary as Summary, type PeriodSelection,
@@ -7,6 +7,7 @@ import {
 import { formatMoney } from '../../lib/format';
 import { CABINS } from '../../lib/reservations';
 import BreakdownTable from './BreakdownTable';
+import CommissionSettings from './CommissionSettings';
 import Delta from './Delta';
 import PeriodControls from './PeriodControls';
 import ErrorBoundary from '../ErrorBoundary';
@@ -53,13 +54,14 @@ function Tile({ label, value, detail, base, primary = false }: TileProps) {
 interface Props {
   guests: Guest[];
   expenses: Expense[];
+  commissions: Commission[];
   today: string;
   currency: Currency;
   onCurrencyChange: (currency: Currency) => void;
 }
 
 /** Resumen financiero de un período a elección, comparado con otro */
-export default function FinancialSummary({ guests, expenses, today, currency, onCurrencyChange }: Props) {
+export default function FinancialSummary({ guests, expenses, commissions, today, currency, onCurrencyChange }: Props) {
   const [period, setPeriod] = useState<PeriodSelection>(() => ({
     kind: 'month',
     month: today.slice(0, 7),
@@ -104,7 +106,7 @@ export default function FinancialSummary({ guests, expenses, today, currency, on
 
   const results = useMemo(() => {
     if (!range) return null;
-    const of = (r: DateRange) => summarize(guests, expenses, r, currency, CABINS, today);
+    const of = (r: DateRange) => summarize(guests, expenses, r, currency, CABINS, today, commissions);
     const totals = (r: DateRange | undefined) => (r ? of(r) : null);
 
     let points: ChartPoint[];
@@ -129,7 +131,7 @@ export default function FinancialSummary({ guests, expenses, today, currency, on
       }));
     }
     return { current: of(range), compare: compareRange ? of(compareRange) : null, points };
-  }, [guests, expenses, range, compareRange, period.kind, currency, today]);
+  }, [guests, expenses, commissions, range, compareRange, period.kind, currency, today]);
 
   const periodLabel = range ? capitalize(rangeLabel(range)) : '';
   const compareLabel = compareRange ? capitalize(rangeLabel(compareRange)) : null;
@@ -164,8 +166,14 @@ export default function FinancialSummary({ guests, expenses, today, currency, on
           singleMonth={period.kind === 'month'}
         />
       )}
+      <CommissionSettings />
     </section>
   );
+}
+
+function collectedText({ income, pending }: Summary, currency: Currency): string | undefined {
+  if (income <= 0) return undefined;
+  return Math.round(pending) > 0 ? `Por cobrar: ${money(pending, currency)}` : 'Todo cobrado';
 }
 
 interface ResultsProps {
@@ -180,7 +188,9 @@ interface ResultsProps {
   singleMonth: boolean;
 }
 
-function Results({ current, compare, points, periodLabel, compareLabel, comparisonIncomplete, currency, singleMonth }: ResultsProps) {
+function Results({
+  current, compare, points, periodLabel, compareLabel, comparisonIncomplete, currency, singleMonth,
+}: ResultsProps) {
   // Sin nada cargado en el otro período, una "variación" contra cero sería engañosa
   const base = compare?.hasData ? compare : null;
 
@@ -216,8 +226,8 @@ function Results({ current, compare, points, periodLabel, compareLabel, comparis
       </p>
 
       <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <Tile label="Ingresos" value={money(current.income, currency)} base={amountTile(current.income, base?.income)} primary />
-        <Tile label="Gastos" value={money(current.expenses, currency)} base={amountTile(current.expenses, base?.expenses, false)} primary />
+        <Tile label="Ingresos" value={money(current.income, currency)} detail={collectedText(current, currency)} base={amountTile(current.income, base?.income)} primary />
+        <Tile label="Gastos" value={money(current.expenses, currency)} detail={current.commissions > 0 ? `Incluye ${money(current.commissions, currency)} de comisión` : undefined} base={amountTile(current.expenses, base?.expenses, false)} primary />
         <Tile
           label="Ganancia"
           value={money(current.profit, currency)}
@@ -274,7 +284,8 @@ function Results({ current, compare, points, periodLabel, compareLabel, comparis
       </div>
 
       <p className="mt-4 text-xs text-gray-500">
-        Cada reserva cuenta entera en el mes de su fecha de entrada. La ocupación reparte las noches en el mes que corresponde.
+        Cada reserva cuenta entera en el mes de su fecha de entrada, esté cobrada o no. De las canceladas cuenta sólo lo que no
+        se devolvió. La ocupación reparte las noches en el mes que corresponde.
       </p>
     </>
   );

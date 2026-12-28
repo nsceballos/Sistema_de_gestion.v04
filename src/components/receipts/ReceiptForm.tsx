@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Controller, useForm, useWatch, type Control } from 'react-hook-form';
-import type { Guest, NextReceiptInfo, Receipt, ReceiptPayload } from '../../lib/api';
+import type { Guest, NextReceiptInfo, Payment, Receipt, ReceiptPayload } from '../../lib/api';
 import {
   RECEIPT_CONCEPT_LABELS,
   RECEIPT_MAX_LENGTH,
@@ -8,6 +8,7 @@ import {
   buildReservationDetail,
   conceptAmount,
   formatReceiptAmount,
+  paymentConcept,
   type ReceiptConceptKind,
 } from '../../lib/receipts';
 import { useDraft } from '../../lib/drafts';
@@ -47,6 +48,8 @@ interface Props {
   guestsError: string | null;
   /** Reserva desde la que se abrió el formulario (botón "Generar recibo" de la reserva) */
   initialGuest: Guest | null;
+  /** Cobro de esa reserva por el que se hace el recibo */
+  initialPayment: Payment | null;
   saving: boolean;
   /** Error del servidor al guardar (se muestra sobre los botones) */
   error: string | null;
@@ -54,16 +57,18 @@ interface Props {
   onCancel: () => void;
 }
 
-const CONCEPT_KINDS: ReceiptConceptKind[] = ['deposit', 'balance', 'total'];
+type FixedConcept = Exclude<ReceiptConceptKind, 'partial'>;
+
+const CONCEPT_KINDS: FixedConcept[] = ['deposit', 'balance', 'total'];
 
 /** Qué se cobra por defecto: antes de la llegada, la seña; desde ese día, el saldo. Sin seña, el total */
-const defaultKind = (guest: Guest): ReceiptConceptKind => {
+const defaultKind = (guest: Guest): FixedConcept => {
   if (!(guest.deposit_ars > 0)) return 'total';
-  return getReservationStatus(guest) !== 'upcoming' && guest.balance_ars > 0 ? 'balance' : 'deposit';
+  return getReservationStatus(guest) !== 'upcoming' && guest.total_amount_ars > guest.deposit_ars ? 'balance' : 'deposit';
 };
 
 /** Valores que se completan al elegir una reserva y un concepto */
-const conceptValues = (guest: Guest, kind: ReceiptConceptKind) => ({
+const conceptValues = (guest: Guest, kind: FixedConcept) => ({
   concept: buildConcept(kind, guest.cabin_number),
   amount: String(conceptAmount(kind, guest)),
 });
@@ -74,7 +79,12 @@ const guestValues = (guest: Guest) => ({
   ...conceptValues(guest, defaultKind(guest)),
 });
 
-function initialValues(editing: Receipt | null, next: NextReceiptInfo | null, guest: Guest | null): FormValues {
+function initialValues(
+  editing: Receipt | null,
+  next: NextReceiptInfo | null,
+  guest: Guest | null,
+  payment: Payment | null,
+): FormValues {
   if (editing) {
     return {
       number: String(editing.number),
@@ -99,7 +109,15 @@ function initialValues(editing: Receipt | null, next: NextReceiptInfo | null, gu
     holderPhone: next?.holder?.holder_phone || '',
     holderAddress: next?.holder?.holder_address || '',
   };
-  return guest ? { ...base, ...guestValues(guest) } : base;
+  if (!guest) return base;
+  const values = { ...base, ...guestValues(guest) };
+  if (!payment) return values;
+  return {
+    ...values,
+    receiptDate: payment.payment_date,
+    concept: buildConcept(paymentConcept(guest, payment), guest.cabin_number),
+    amount: String(payment.amount_ars),
+  };
 }
 
 function buildPayload(values: FormValues, guestId: string): ReceiptPayload {
@@ -147,6 +165,7 @@ export default function ReceiptForm({
   guestsLoading,
   guestsError,
   initialGuest,
+  initialPayment,
   saving,
   error,
   onSubmit,
@@ -160,7 +179,7 @@ export default function ReceiptForm({
     setError,
     clearErrors,
     formState: { errors, isDirty },
-  } = useForm<FormValues>({ defaultValues: initialValues(editing, next, initialGuest), mode: 'onTouched' });
+  } = useForm<FormValues>({ defaultValues: initialValues(editing, next, initialGuest, initialPayment), mode: 'onTouched' });
 
   useDraft('receipt', isDirty);
 
@@ -185,7 +204,7 @@ export default function ReceiptForm({
     if (guest) fill(guestValues(guest));
   };
 
-  const pickConcept = (kind: ReceiptConceptKind) => {
+  const pickConcept = (kind: FixedConcept) => {
     if (selectedGuest) fill(conceptValues(selectedGuest, kind));
   };
 

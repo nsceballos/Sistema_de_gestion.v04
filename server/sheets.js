@@ -46,6 +46,8 @@ export const SHEET_NAMES = {
   EXPENSES: 'Gastos',
   RESERVATIONS: 'Reservas',
   RECEIPTS: 'Recibos',
+  PAYMENTS: 'Pagos',
+  COMMISSIONS: 'Comisiones',
 };
 
 // Columnas que necesita la app en cada hoja. Las columnas nuevas van SIEMPRE al final:
@@ -58,16 +60,21 @@ const SHEET_HEADERS = {
     'deposit_usd', 'deposit_ars', 'balance_usd', 'balance_ars', 'comments',
     'created_at', 'updated_at',
     'guest_name', 'source', 'exchange_rate',
+    'commission_percent', 'cancelled_at', 'retained_ars',
   ],
   [SHEET_NAMES.EXPENSES]: [
     'id', 'expense_date', 'category', 'amount_usd', 'amount_ars', 'description', 'created_at',
-    'exchange_rate',
+    'exchange_rate', 'cabin_number', 'recurring',
   ],
   [SHEET_NAMES.RESERVATIONS]: ['id', 'guest_id', 'status', 'notification_sent', 'created_at', 'updated_at'],
   [SHEET_NAMES.RECEIPTS]: [
     'id', 'number', 'receipt_date', 'guest_name', 'amount_ars', 'concept', 'detail',
     'holder_name', 'holder_phone', 'holder_address', 'guest_id', 'created_at', 'updated_at',
   ],
+  // Cobros posteriores a la seña (la seña sigue en Huespedes.deposit_ars)
+  [SHEET_NAMES.PAYMENTS]: ['id', 'guest_id', 'payment_date', 'amount_ars', 'method', 'note', 'created_at'],
+  // Una fila por canal: el id es el nombre del canal
+  [SHEET_NAMES.COMMISSIONS]: ['id', 'percent', 'updated_at'],
 };
 
 // ── Cliente de Google Sheets (uno por proceso) ──────────────────────────────
@@ -274,12 +281,7 @@ function isPermissionError(err) {
 
 // ── Operaciones sobre filas ─────────────────────────────────────────────────
 
-/**
- * Obtiene todas las filas de una hoja como array de objetos (claves = cabeceras de la fila 1).
- */
-export async function getRows(sheetName) {
-  const sheets = await getSheetsClient();
-  const rows = await readSheet(sheets, sheetName);
+function toObjects(rows) {
   if (rows.length <= 1) return [];
   const headers = rows[0];
   return rows
@@ -289,115 +291,145 @@ export async function getRows(sheetName) {
 }
 
 /**
- * Agrega una nueva fila al final de una hoja. Cada valor va en la columna cuya cabecera
+ * Obtiene todas las filas de una hoja como array de objetos (claves = cabeceras de la fila 1).
+ */
+export async function getRows(sheetName) {
+  const sheets = await getSheetsClient();
+  return toObjects(await readSheet(sheets, sheetName));
+}
+
+/** Igual que getRows, para varias hojas en una sola llamada a Google. Devuelve un array por hoja. */
+export async function getRowsOf(sheetNames) {
+  const sheets = await getSheetsClient();
+  const response = await sheets.spreadsheets.values.batchGet({
+    spreadsheetId: getSpreadsheetId(),
+    ranges: sheetNames.map(quoteSheetName),
+  });
+  return sheetNames.map((name, i) => {
+    const rows = response.data.valueRanges?.[i]?.values || [];
+    cacheHeaders(name, rows[0] || []);
+    return toObjects(rows);
+  });
+}
+
+/**
+ * Agrega filas nuevas al final de una hoja. Cada valor va en la columna cuya cabecera
  * coincide con su nombre; las columnas desconocidas quedan vacías.
  */
-export async function appendRow(sheetName, data) {
-  const SPREADSHEET_ID = getSpreadsheetId();
+export async function appendRows(sheetName, list) {
+  if (list.length === 0) return;
   const sheets = await getSheetsClient();
   const headers = await getHeaders(sheets, sheetName);
 
   if (!headers.some(h => String(h).trim() === 'id')) {
     throw new Error(`La hoja "${sheetName}" no tiene la columna "id" en la fila 1`);
   }
-  const lost = unknownKeys(headers, data);
+  const lost = unknownKeys(headers, Object.assign({}, ...list));
   if (lost.length > 0) {
     console.warn(`Hoja "${sheetName}": no existen las columnas ${lost.join(', ')}; esos valores no se guardan`);
   }
 
-  const row = buildAppendRow(headers, data);
   await sheets.spreadsheets.values.append({
-    spreadsheetId: SPREADSHEET_ID,
+    spreadsheetId: getSpreadsheetId(),
     range: `${quoteSheetName(sheetName)}!A:${columnLetter(headers.length - 1)}`,
     valueInputOption: 'RAW',
     // Insertar filas nuevas en lugar de escribir sobre las existentes
     insertDataOption: 'INSERT_ROWS',
-    requestBody: { values: [row] },
+    requestBody: { values: list.map(data => buildAppendRow(headers, data)) },
   });
 }
 
+export const appendRow = (sheetName, data) => appendRows(sheetName, [data]);
+
 /**
- * Actualiza una fila identificada por id. Sólo se escriben las columnas presentes en `data`
- * (según la cabecera real de la hoja); las demás celdas no se tocan.
+ * Actualiza varias filas con una sola lectura y una sola escritura. `changesById` es un Map
+ * id → { columna: valor }. Sólo se escriben las columnas presentes en cada cambio (según la
+ * cabecera real de la hoja); las demás celdas no se tocan.
  *
- * Devuelve el registro completo como quedó en la hoja, o null si no existe.
+ * Devuelve un Map id → registro completo como quedó en la hoja (sin los ids que no existen).
  */
-export async function updateRowById(sheetName, id, data) {
-  const SPREADSHEET_ID = getSpreadsheetId();
+export async function updateRowsById(sheetName, changesById) {
+  const updated = new Map();
+  if (changesById.size === 0) return updated;
   const sheets = await getSheetsClient();
   const rows = await readSheet(sheets, sheetName);
-  if (rows.length <= 1) return null;
+  if (rows.length <= 1) return updated;
   const headers = rows[0];
   const idIndex = headers.findIndex(h => String(h).trim() === 'id');
-  if (idIndex === -1) return null;
+  if (idIndex === -1) return updated;
 
-  const rowIndex = rows.findIndex((row, index) => index > 0 && row[idIndex] === id);
-  if (rowIndex === -1) return null;
+  const writes = [];
+  const lost = new Set();
+  rows.forEach((row, index) => {
+    const id = row[idIndex];
+    if (index === 0 || updated.has(id) || !changesById.has(id)) return;
+    const data = changesById.get(id);
+    unknownKeys(headers, data).forEach(key => lost.add(key));
+    const runs = buildCellUpdates(headers, data);
+    for (const run of runs) {
+      const last = run.startIndex + run.values.length - 1;
+      writes.push({
+        range: `${quoteSheetName(sheetName)}!${columnLetter(run.startIndex)}${index + 1}:${columnLetter(last)}${index + 1}`,
+        values: [run.values],
+      });
+    }
+    updated.set(id, rowToObject(headers, applyCellUpdates(row, runs)));
+  });
 
-  const lost = unknownKeys(headers, data);
-  if (lost.length > 0) {
-    console.warn(`Hoja "${sheetName}": no existen las columnas ${lost.join(', ')}; esos valores no se guardan`);
+  if (lost.size > 0) {
+    console.warn(`Hoja "${sheetName}": no existen las columnas ${[...lost].join(', ')}; esos valores no se guardan`);
   }
-
-  const runs = buildCellUpdates(headers, data);
-  const sheetRowNumber = rowIndex + 1;
-  if (runs.length > 0) {
+  if (writes.length > 0) {
     await sheets.spreadsheets.values.batchUpdate({
-      spreadsheetId: SPREADSHEET_ID,
-      requestBody: {
-        valueInputOption: 'RAW',
-        data: runs.map(run => ({
-          range: `${quoteSheetName(sheetName)}!${columnLetter(run.startIndex)}${sheetRowNumber}:${columnLetter(run.startIndex + run.values.length - 1)}${sheetRowNumber}`,
-          values: [run.values],
-        })),
-      },
+      spreadsheetId: getSpreadsheetId(),
+      requestBody: { valueInputOption: 'RAW', data: writes },
     });
   }
+  return updated;
+}
 
-  return rowToObject(headers, applyCellUpdates(rows[rowIndex], runs));
+/** Actualiza una fila identificada por id. Devuelve el registro como quedó, o null si no existe. */
+export async function updateRowById(sheetName, id, data) {
+  return (await updateRowsById(sheetName, new Map([[id, data]]))).get(id) ?? null;
 }
 
 /**
- * Elimina una fila identificada por id. Devuelve la fila eliminada, o null si no existe.
+ * Elimina en una sola operación las filas que cumplen `matches` (recibe el registro como objeto).
+ * Devuelve las filas eliminadas.
  */
-export async function deleteRowById(sheetName, id) {
-  const SPREADSHEET_ID = getSpreadsheetId();
+export async function deleteRowsWhere(sheetName, matches) {
+  const spreadsheetId = getSpreadsheetId();
   const sheets = await getSheetsClient();
   const [rows, spreadsheetResponse] = await Promise.all([
     readSheet(sheets, sheetName),
-    sheets.spreadsheets.get({
-      spreadsheetId: SPREADSHEET_ID,
-      fields: 'sheets.properties',
-    }),
+    sheets.spreadsheets.get({ spreadsheetId, fields: 'sheets.properties' }),
   ]);
 
-  if (rows.length <= 1) return null;
-  const headers = rows[0];
-  const idIndex = headers.findIndex(h => String(h).trim() === 'id');
-  if (idIndex === -1) return null;
-
-  const rowIndex = rows.findIndex((row, index) => index > 0 && row[idIndex] === id);
-  if (rowIndex === -1) return null;
-
-  const sheet = spreadsheetResponse.data.sheets?.find(
-    s => s.properties?.title === sheetName
-  );
-  if (!sheet?.properties?.sheetId && sheet?.properties?.sheetId !== 0) return null;
+  const headers = rows[0] || [];
+  const found = [];
+  rows.forEach((row, index) => {
+    if (index === 0 || isEmptyRow(row)) return;
+    const record = rowToObject(headers, row);
+    if (matches(record)) found.push({ index, record });
+  });
+  const sheetId = spreadsheetResponse.data.sheets?.find(s => s.properties?.title === sheetName)?.properties?.sheetId;
+  if (found.length === 0 || sheetId === undefined || sheetId === null) return [];
 
   await sheets.spreadsheets.batchUpdate({
-    spreadsheetId: SPREADSHEET_ID,
+    spreadsheetId,
     requestBody: {
-      requests: [{
-        deleteDimension: {
-          range: {
-            sheetId: sheet.properties.sheetId,
-            dimension: 'ROWS',
-            startIndex: rowIndex,
-            endIndex: rowIndex + 1,
-          },
-        },
-      }],
+      // De abajo hacia arriba: borrar una fila corre las que están debajo
+      requests: [...found].reverse().map(({ index }) => ({
+        deleteDimension: { range: { sheetId, dimension: 'ROWS', startIndex: index, endIndex: index + 1 } },
+      })),
     },
   });
-  return rowToObject(headers, rows[rowIndex]);
+  return found.map(({ record }) => record);
+}
+
+/** Elimina una fila identificada por id. Devuelve la fila eliminada, o null si no existe. */
+export async function deleteRowById(sheetName, id) {
+  let done = false;
+  const [row] = await deleteRowsWhere(sheetName, record => !done && (done = record.id === id));
+  return row ?? null;
 }

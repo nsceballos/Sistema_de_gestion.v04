@@ -6,6 +6,8 @@ import { es } from 'date-fns/locale';
 import { expensesApi, type Expense, type ExpensePayload } from '../lib/api';
 import { useData } from '../lib/dataContext';
 import { confirmDiscard, useDraft } from '../lib/drafts';
+import { pendingRecurring, dateThisMonth } from '../lib/recurring';
+import { CABINS, todayISO } from '../lib/reservations';
 import { useToast } from '../lib/toastContext';
 import { rateFromRecord, toUSD, useExchangeRate, type ExchangeRateStatus } from '../lib/useExchangeRate';
 import { errorMessage, formatMoney } from '../lib/format';
@@ -18,6 +20,9 @@ interface ExpenseFormData {
   amountARS: string;
   exchangeRate: string;
   description: string;
+  /** '' si es de las dos cabañas */
+  cabin: string;
+  recurring: boolean;
 }
 
 const EXPENSE_CATEGORIES = [
@@ -30,6 +35,8 @@ const blankForm = (rate: number | null): ExpenseFormData => ({
   amountARS: '',
   exchangeRate: rate ? String(rate) : '',
   description: '',
+  cabin: '',
+  recurring: false,
 });
 
 /** Formatea una fecha YYYY-MM-DD (hora local, sin corrimiento por UTC); si no se puede, devuelve el texto tal cual */
@@ -49,6 +56,19 @@ const inputClass = (invalid: boolean) =>
       ? 'border-red-300 focus:border-red-500 focus:ring-red-500'
       : 'border-gray-300 focus:border-indigo-500'
   }`;
+
+const recurringName = (expense: Expense): string =>
+  [expense.category, expense.description.trim(), expense.cabin_number ? `Cabaña ${expense.cabin_number}` : ''].filter(Boolean).join(' · ');
+
+/** De qué cabaña es el gasto y si se repite */
+function ExpenseTags({ expense }: { expense: Expense }) {
+  if (!expense.cabin_number && !expense.recurring) return null;
+  return (
+    <span className="block text-xs text-gray-600">
+      {[expense.cabin_number ? `Cabaña ${expense.cabin_number}` : '', expense.recurring ? 'Todos los meses' : ''].filter(Boolean).join(' · ')}
+    </span>
+  );
+}
 
 function FieldError({ message }: { message?: string }) {
   if (!message) return null;
@@ -140,6 +160,35 @@ export default function ExpenseTracking() {
     setShowForm(true);
   };
 
+  /** Alta de un gasto mensual a partir del último cargado: se revisa el monto y se guarda */
+  const openFromRecurring = (expense: Expense) => {
+    if (!confirmDiscard('expense')) return;
+    followLiveRate.current = true;
+    reset({
+      ...blankForm(liveRate),
+      expenseDate: dateThisMonth(expense, todayISO()),
+      category: expense.category,
+      amountARS: String(expense.amount_ars),
+      description: expense.description,
+      cabin: String(expense.cabin_number ?? ''),
+      recurring: true,
+    });
+    setEditingExpense(null);
+    setError(null);
+    setShowForm(true);
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const stopRecurring = async (expense: Expense) => {
+    if (!window.confirm(`¿Dejar de recordar todos los meses el gasto de ${recurringName(expense)}? Los ya cargados no cambian.`)) return;
+    try {
+      upsert(await expensesApi.update(expense.id, { ...expense, recurring: false }));
+      toast('Ya no se va a recordar');
+    } catch (err) {
+      toast(errorMessage(err, 'No se pudo guardar el cambio'), { kind: 'error' });
+    }
+  };
+
   const startEdit = (expense: Expense) => {
     if (!confirmDiscard('expense')) return;
     const storedRate = rateFromRecord(expense.exchange_rate, expense.amount_ars, expense.amount_usd);
@@ -152,6 +201,8 @@ export default function ExpenseTracking() {
       amountARS: String(expense.amount_ars),
       exchangeRate: rate ? String(rate) : '',
       description: expense.description ?? '',
+      cabin: String(expense.cabin_number ?? ''),
+      recurring: expense.recurring,
     });
     setEditingExpense(expense);
     setError(null);
@@ -171,6 +222,8 @@ export default function ExpenseTracking() {
         exchange_rate: rate,
         amount_usd: toUSD(amountARS, rate),
         description: data.description.trim(),
+        cabin_number: data.cabin ? Number(data.cabin) : null,
+        recurring: data.recurring,
       };
       upsert(editingId ? await expensesApi.update(editingId, payload) : await expensesApi.create(payload));
       toast(editingId ? 'Gasto actualizado' : 'Gasto registrado');
@@ -222,6 +275,9 @@ export default function ExpenseTracking() {
         : EXPENSE_CATEGORIES,
     [editingExpense],
   );
+
+  const today = todayISO();
+  const dueThisMonth = useMemo(() => pendingRecurring(expenses, today), [expenses, today]);
 
   // Meses presentes en los datos (YYYY-MM), el más reciente primero
   const months = useMemo(
@@ -282,6 +338,41 @@ export default function ExpenseTracking() {
           Nuevo gasto
         </button>
       </div>
+
+      {dueThisMonth.length > 0 && (
+        <section className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-gray-800">
+          <h3 className="font-semibold">Gastos mensuales sin cargar en {formatDate(today, 'MMMM')}</h3>
+          <ul className="mt-1 divide-y divide-amber-200">
+            {dueThisMonth.map((expense) => (
+              <li key={expense.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
+                <span className="min-w-0">
+                  <span className="block break-words font-medium">{recurringName(expense)}</span>
+                  <span className="block text-xs text-gray-700">
+                    Último: ARS {formatMoney(expense.amount_ars)}, {formatDate(expense.expense_date)}
+                  </span>
+                </span>
+                <span className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void stopRecurring(expense)}
+                    className="rounded-md px-2 py-2 font-medium text-gray-700 underline hover:text-gray-900"
+                  >
+                    Ya no se repite
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openFromRecurring(expense)}
+                    aria-label={`Cargar ${recurringName(expense)}`}
+                    className="rounded-md bg-indigo-600 px-3 py-2 font-medium text-white hover:bg-indigo-700"
+                  >
+                    Cargar
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {showForm && (
         <div ref={formRef} className="mb-8 p-4 sm:p-6 bg-gray-50 rounded-lg scroll-mt-20">
@@ -353,7 +444,16 @@ export default function ExpenseTracking() {
                 <FieldError message={formErrors.exchangeRate?.message} />
                 <p className={`mt-1 text-sm ${hint.className}`}>{hint.text}</p>
               </div>
-              <div className="col-span-2">
+              <div className="col-span-2 md:col-span-1">
+                <label htmlFor="expense-cabin" className="block text-sm font-medium text-gray-700">Cabaña</label>
+                <select id="expense-cabin" {...register('cabin')} className={inputClass(false)}>
+                  <option value="">Las dos</option>
+                  {CABINS.map(cabin => (
+                    <option key={cabin} value={cabin}>Cabaña {cabin}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-span-2 md:col-span-1">
                 <label htmlFor="expense-description" className="block text-sm font-medium text-gray-700">Descripción</label>
                 <input
                   id="expense-description"
@@ -362,6 +462,14 @@ export default function ExpenseTracking() {
                   className={inputClass(false)}
                 />
               </div>
+              <label className="col-span-2 flex items-start gap-2 py-1 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  {...register('recurring')}
+                  className="mt-0.5 h-5 w-5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Se repite todos los meses (te lo recuerdo acá si falta cargarlo)</span>
+              </label>
             </div>
             {error && (
               <div role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
@@ -424,6 +532,7 @@ export default function ExpenseTracking() {
               <div className="min-w-0">
                 <p className="text-sm text-gray-500">{formatDate(expense.expense_date)}</p>
                 <p className="font-medium text-gray-900">{expense.category}</p>
+                <ExpenseTags expense={expense} />
               </div>
               <div className="text-right shrink-0">
                 <p className="font-semibold text-gray-900">ARS {formatMoney(expense.amount_ars)}</p>
@@ -476,7 +585,10 @@ export default function ExpenseTracking() {
             {visibleExpenses.map((expense) => (
               <tr key={expense.id}>
                 <td className="px-6 py-4 whitespace-nowrap">{formatDate(expense.expense_date)}</td>
-                <td className="px-6 py-4 whitespace-nowrap">{expense.category}</td>
+                <td className="px-6 py-4 whitespace-nowrap">
+                  {expense.category}
+                  <ExpenseTags expense={expense} />
+                </td>
                 <td className="px-6 py-4 whitespace-nowrap">
                   ARS {formatMoney(expense.amount_ars)}
                   {expense.amount_usd > 0 && (

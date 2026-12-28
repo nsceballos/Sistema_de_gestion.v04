@@ -4,7 +4,7 @@ import { ApiError, guestsApi, type Guest, type GuestPayload } from '../lib/api';
 import { useData } from '../lib/dataContext';
 import { confirmDiscard } from '../lib/drafts';
 import { errorMessage } from '../lib/format';
-import { freeCabins, getReservationStatus, matchesSearch, sortForList, todayISO } from '../lib/reservations';
+import { freeCabins, getReservationStatus, isPastOrCancelled, matchesSearch, sortForList, todayISO } from '../lib/reservations';
 import { useToast } from '../lib/toastContext';
 import ErrorBoundary from './ErrorBoundary';
 import LoadError from './LoadError';
@@ -14,6 +14,7 @@ import ReservationCards from './reservations/ReservationCards';
 import ReservationForm, { type ReservationPrefill } from './reservations/ReservationForm';
 import ReservationTable from './reservations/ReservationTable';
 import type { ReservationFilter } from './reservations/statusStyles';
+import { useCancelReservation } from './reservations/useCancelReservation';
 import { useDeleteReservation } from './reservations/useDeleteReservation';
 
 const ReservationCalendar = lazy(() => import('./ReservationCalendar'));
@@ -41,6 +42,7 @@ export default function ReservationManagement({
   const { items: guests, loaded, error, load, upsert } = useData().guests;
   const toast = useToast();
   const handleDelete = useDeleteReservation();
+  const { reactivate } = useCancelReservation();
 
   const [saving, setSaving] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -69,20 +71,21 @@ export default function ReservationManagement({
   );
 
   const counts = useMemo(() => {
-    const result: Record<ReservationFilter, number> = { all: matching.length, upcoming: 0, ongoing: 0, past: 0 };
+    const result: Record<ReservationFilter, number> = { all: matching.length, upcoming: 0, ongoing: 0, past: 0, cancelled: 0 };
     for (const guest of matching) result[getReservationStatus(guest, today)] += 1;
     return result;
   }, [matching, today]);
 
-  // Las finalizadas se muestran de a poco, salvo que se esté buscando algo
+  // Las finalizadas (y las canceladas, en "Todas") se muestran de a poco, salvo que se esté buscando algo
   const pastLimit = search.trim() ? Infinity : (filter === 'past' ? PAST_PAGE : PAST_IN_ALL) + morePast;
-  const hiddenPast = filter === 'all' || filter === 'past' ? Math.max(0, counts.past - pastLimit) : 0;
+  const pastCount = filter === 'all' ? counts.past + counts.cancelled : filter === 'past' ? counts.past : 0;
+  const hiddenPast = Math.max(0, pastCount - pastLimit);
   const visibleGuests = useMemo(() => {
     let past = 0;
     return matching.filter((guest) => {
       const status = getReservationStatus(guest, today);
       if (filter !== 'all' && status !== filter) return false;
-      return status !== 'past' || past++ < pastLimit;
+      return filter === 'cancelled' || !isPastOrCancelled(status) || past++ < pastLimit;
     });
   }, [matching, filter, today, pastLimit]);
 
@@ -161,6 +164,8 @@ export default function ReservationManagement({
     onEdit: openForm,
     onDelete: (guest: Guest) => void handleDelete(guest),
     onCreateReceipt,
+    onReactivate: (guest: Guest) => void reactivate(guest),
+    onCollect: onOpenDetail,
   };
 
   return (

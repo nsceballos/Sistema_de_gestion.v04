@@ -5,10 +5,10 @@ import Dashboard from './components/Dashboard';
 import ErrorBoundary from './components/ErrorBoundary';
 import ReservationManagement from './components/ReservationManagement';
 import ReservationDialog from './components/reservations/ReservationDialog';
-import ReceiptManagement from './components/ReceiptManagement';
+import ReceiptManagement, { type ReceiptRequest } from './components/ReceiptManagement';
 import { ToastProvider } from './components/ToastProvider';
 import Auth from './components/Auth';
-import { authApi, AUTH_EXPIRED_EVENT, type Guest } from './lib/api';
+import { authApi, AUTH_EXPIRED_EVENT, type Guest, type Payment } from './lib/api';
 import { useData } from './lib/dataContext';
 import { DataProvider } from './lib/DataProvider';
 import { hasDraft, useWarnBeforeUnload } from './lib/drafts';
@@ -91,15 +91,15 @@ interface ScreensProps {
 function Screens({ tab, go, visited, email, onSignOut }: ScreensProps) {
   const { guests, refreshing, refresh } = useData();
   const toast = useToast();
-  /** Reserva desde la que se pidió "Generar recibo"; la pantalla de recibos la usa una sola vez */
-  const [receiptGuest, setReceiptGuest] = useState<Guest | null>(null);
+  /** Reserva o cobro desde el que se pidió "Generar recibo"; la pantalla de recibos la usa una sola vez */
+  const [receiptRequest, setReceiptRequest] = useState<ReceiptRequest | null>(null);
   const [editRequest, setEditRequest] = useState<Guest | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   useWarnBeforeUnload();
 
   const createReceipt = useCallback(
-    (guest: Guest) => {
-      setReceiptGuest({ ...guest });
+    (guest: Guest, payment?: Payment) => {
+      setReceiptRequest({ guest, payment: payment ?? null });
       go('receipts');
     },
     [go],
@@ -113,7 +113,7 @@ function Screens({ tab, go, visited, email, onSignOut }: ScreensProps) {
   );
   const openDetail = useCallback((guest: Guest) => setDetailId(guest.id), []);
   const closeDetail = useCallback(() => setDetailId(null), []);
-  const clearReceiptGuest = useCallback(() => setReceiptGuest(null), []);
+  const clearReceiptRequest = useCallback(() => setReceiptRequest(null), []);
   const clearEditRequest = useCallback(() => setEditRequest(null), []);
 
   const detail = detailId === null ? null : guests.items.find((guest) => guest.id === detailId) ?? null;
@@ -134,7 +134,7 @@ function Screens({ tab, go, visited, email, onSignOut }: ScreensProps) {
       />
     ),
     expenses: <ExpenseTracking />,
-    receipts: <ReceiptManagement initialGuest={receiptGuest} onInitialGuestConsumed={clearReceiptGuest} />,
+    receipts: <ReceiptManagement request={receiptRequest} onRequestConsumed={clearReceiptRequest} />,
   };
 
   return (

@@ -1,21 +1,31 @@
 import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
-import type { Guest } from '../../lib/api';
-import { todayISO } from '../../lib/reservations';
+import type { Guest, Payment } from '../../lib/api';
+import { isActive, todayISO } from '../../lib/reservations';
+import CancelSection from './CancelSection';
+import PaymentsSection from './PaymentsSection';
 import ReservationCard from './ReservationCard';
+import { useCancelReservation } from './useCancelReservation';
 import { useDeleteReservation } from './useDeleteReservation';
 
 interface Props {
   guest: Guest;
   onClose: () => void;
   onEdit: (guest: Guest) => void;
-  onCreateReceipt: (guest: Guest) => void;
+  /** Con un cobro, el recibo es por ese cobro */
+  onCreateReceipt: (guest: Guest, payment?: Payment) => void;
 }
 
 /** Ficha de una reserva: se abre al tocarla en el calendario o en el panel */
 export default function ReservationDialog({ guest, onClose, onEdit, onCreateReceipt }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const deleteReservation = useDeleteReservation();
+  const { cancel, reactivate } = useCancelReservation();
+
+  const createReceipt = (g: Guest, payment?: Payment) => {
+    onClose();
+    onCreateReceipt(g, payment);
+  };
 
   useEffect(() => {
     const dialog = ref.current;
@@ -53,11 +63,24 @@ export default function ReservationDialog({ guest, onClose, onEdit, onCreateRece
             onEdit(g);
           }}
           onDelete={(g) => void deleteReservation(g).then((deleted) => deleted && onClose())}
-          onCreateReceipt={(g) => {
+          onCreateReceipt={(g) => createReceipt(g)}
+          onReactivate={(g) => {
             onClose();
-            onCreateReceipt(g);
+            void reactivate(g);
           }}
         />
+        {isActive(guest) && (
+          <>
+            <PaymentsSection guest={guest} onCreateReceipt={createReceipt} />
+            <CancelSection
+              guest={guest}
+              onCancel={async (retained) => {
+                await cancel(guest, retained);
+                onClose();
+              }}
+            />
+          </>
+        )}
       </div>
     </dialog>
   );

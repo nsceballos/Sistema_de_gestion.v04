@@ -5,6 +5,7 @@ import {
   receiptsApi,
   type Guest,
   type NextReceiptInfo,
+  type Payment,
   type Receipt,
   type ReceiptPayload,
 } from '../lib/api';
@@ -21,14 +22,20 @@ import ReceiptList from './receipts/ReceiptList';
 import ReceiptResult, { type ReceiptResultState } from './receipts/ReceiptResult';
 import { pdfKey, receiptLabel } from './receipts/utils';
 
-interface Props {
-  /** Reserva desde la que se llegó con "Generar recibo": abre el formulario con esa reserva elegida */
-  initialGuest?: Guest | null;
-  /** Se llama una vez que initialGuest ya se usó, para que App lo olvide */
-  onInitialGuestConsumed?: () => void;
+/** Pedido de "Generar recibo" desde una reserva, o desde uno de sus cobros */
+export interface ReceiptRequest {
+  guest: Guest;
+  payment: Payment | null;
 }
 
-export default function ReceiptManagement({ initialGuest = null, onInitialGuestConsumed }: Props) {
+interface Props {
+  /** Abre el formulario con esa reserva elegida */
+  request: ReceiptRequest | null;
+  /** Se llama una vez que el pedido ya se usó, para que App lo olvide */
+  onRequestConsumed: () => void;
+}
+
+export default function ReceiptManagement({ request, onRequestConsumed }: Props) {
   const { guests: guestsData, receipts: receiptsData } = useData();
   const { items: receipts, loaded, error: loadError, load: fetchReceipts, upsert, remove } = receiptsData;
   const toast = useToast();
@@ -36,7 +43,7 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
   const [showForm, setShowForm] = useState(false);
   const [opening, setOpening] = useState(false);
   const [editing, setEditing] = useState<Receipt | null>(null);
-  const [formGuest, setFormGuest] = useState<Guest | null>(null);
+  const [formRequest, setFormRequest] = useState<ReceiptRequest | null>(null);
   const [next, setNext] = useState<NextReceiptInfo | null>(null);
   /** Cambia cada vez que se abre el formulario: lo remonta con valores limpios y dispara el scroll */
   const [formKey, setFormKey] = useState(0);
@@ -53,7 +60,7 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
   const formRef = useRef<HTMLDivElement>(null);
   /** Evita que un doble toque en "Generar recibo" emita dos números antes de que React deshabilite el botón */
   const savingRef = useRef(false);
-  const consumedGuest = useRef<Guest | null>(null);
+  const consumed = useRef<ReceiptRequest | null>(null);
   /** PDFs ya generados (por contenido del recibo): al tocar Compartir de nuevo no hay que esperar */
   const pdfCache = useRef(new Map<string, Blob>());
 
@@ -63,7 +70,7 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
   }, [showForm, formKey]);
 
   /** Abre el formulario de un recibo nuevo con el próximo número y los datos del hospedaje recordados */
-  const openNew = useCallback(async (guest: Guest | null = null) => {
+  const openNew = useCallback(async (from: ReceiptRequest | null = null) => {
     if (!confirmDiscard('receipt')) return;
     setOpening(true);
     setFormError(null);
@@ -80,7 +87,7 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
     }
     setNext(info);
     setEditing(null);
-    setFormGuest(guest);
+    setFormRequest(from);
     setShowForm(true);
     setFormKey((key) => key + 1);
     setOpening(false);
@@ -88,18 +95,18 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
 
   // Llegada desde una reserva: se consume una sola vez (StrictMode ejecuta los efectos dos veces)
   useEffect(() => {
-    if (!initialGuest || consumedGuest.current === initialGuest) return;
-    consumedGuest.current = initialGuest;
-    void openNew(initialGuest);
-    onInitialGuestConsumed?.();
-  }, [initialGuest, onInitialGuestConsumed, openNew]);
+    if (!request || consumed.current === request) return;
+    consumed.current = request;
+    void openNew(request);
+    onRequestConsumed();
+  }, [request, onRequestConsumed, openNew]);
 
   const openEdit = (receipt: Receipt) => {
     if (!confirmDiscard('receipt')) return;
     setFormError(null);
     setResult(null);
     setEditing(receipt);
-    setFormGuest(null);
+    setFormRequest(null);
     setShowForm(true);
     setFormKey((key) => key + 1);
   };
@@ -107,7 +114,7 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
   const closeForm = () => {
     setShowForm(false);
     setEditing(null);
-    setFormGuest(null);
+    setFormRequest(null);
     setFormError(null);
   };
 
@@ -307,7 +314,8 @@ export default function ReceiptManagement({ initialGuest = null, onInitialGuestC
             guests={guestsData.items}
             guestsLoading={!guestsData.loaded && guestsData.loading}
             guestsError={guestsData.error}
-            initialGuest={formGuest}
+            initialGuest={formRequest?.guest ?? null}
+            initialPayment={formRequest?.payment ?? null}
             saving={saving}
             error={formError}
             onSubmit={handleSave}

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { format, isValid, parseISO } from 'date-fns';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import type { Guest, GuestPayload, ReservationSource } from '../../lib/api';
+import { useData } from '../../lib/dataContext';
+import { chargesCommission, commissionPercent } from '../../lib/finance';
 import { formatMoney } from '../../lib/format';
 import { useDraft } from '../../lib/drafts';
 import { toWhatsAppPhone } from '../../lib/phone';
@@ -28,6 +30,8 @@ interface FormValues {
   totalAmountARS: string;
   depositARS: string;
   exchangeRate: string;
+  /** % propio de esta reserva; vacío = el del canal */
+  commission: string;
   comments: string;
 }
 
@@ -64,6 +68,7 @@ function initialValues(editing: Guest | null, rate: number | null, prefill?: Res
       totalAmountARS: String(editing.total_amount_ars),
       depositARS: String(editing.deposit_ars),
       exchangeRate: savedRate !== null ? String(savedRate) : '',
+      commission: editing.commission_percent === null ? '' : String(editing.commission_percent),
       comments: editing.comments || '',
     };
   }
@@ -78,11 +83,12 @@ function initialValues(editing: Guest | null, rate: number | null, prefill?: Res
     totalAmountARS: '',
     depositARS: '0',
     exchangeRate: rate !== null ? String(rate) : '',
+    commission: '',
     comments: '',
   };
 }
 
-function buildPayload(values: FormValues, editing: Guest | null): GuestPayload {
+function buildPayload(values: FormValues, editing: Guest | null, channelCommission: number | null): GuestPayload {
   const rate = Number(values.exchangeRate);
   const total = Number(values.totalAmountARS);
   const deposit = Number(values.depositARS);
@@ -93,9 +99,13 @@ function buildPayload(values: FormValues, editing: Guest | null): GuestPayload {
   const usd = (ars: number, originalArs: number | undefined, originalUsd: number | undefined) =>
     sameRate && originalArs === ars && originalUsd !== undefined ? originalUsd : toUSD(ars, rate);
 
+  // Una reserva nueva guarda la comisión de hoy: si el canal la cambia, las anteriores no se recalculan
+  const commission = values.commission !== '' ? Number(values.commission) : editing ? null : channelCommission;
+
   return {
     guest_name: values.guestName.trim(),
     source: values.source,
+    commission_percent: chargesCommission(values.source) ? commission : null,
     exchange_rate: rate,
     check_in_date: values.checkInDate,
     check_out_date: values.checkOutDate,
@@ -208,9 +218,9 @@ export default function ReservationForm({ editing, prefill, guests, saving, erro
     }
   }, [followLiveRate, rate, resetField]);
 
-  const [cabin, checkIn, checkOut, total, deposit, rateValue, phone] = useWatch({
+  const [cabin, checkIn, checkOut, total, deposit, rateValue, phone, source, commission] = useWatch({
     control,
-    name: ['cabinNumber', 'checkInDate', 'checkOutDate', 'totalAmountARS', 'depositARS', 'exchangeRate', 'phoneNumber'],
+    name: ['cabinNumber', 'checkInDate', 'checkOutDate', 'totalAmountARS', 'depositARS', 'exchangeRate', 'phoneNumber', 'source', 'commission'],
   });
 
   const nights = countNights(checkIn, checkOut);
@@ -222,7 +232,14 @@ export default function ReservationForm({ editing, prefill, guests, saving, erro
   const effectiveRate = Number.isFinite(rateNumber) && rateNumber > 0 ? rateNumber : null;
   const totalNumber = toNumber(total);
   const depositNumber = toNumber(deposit);
-  const balanceNumber = totalNumber - depositNumber; // NaN si falta alguno
+  /** Cobros registrados después de la seña */
+  const paidLater = editing ? editing.payments.reduce((sum, payment) => sum + payment.amount_ars, 0) : 0;
+  const balanceNumber = totalNumber - depositNumber - paidLater; // NaN si falta alguno
+
+  const { items: commissions } = useData().commissions;
+  const channelCommission = commissions.find(({ id }) => id === source)?.percent ?? null;
+  const percent = commissionPercent({ source, commission_percent: commission === '' ? null : Number(commission) }, commissions);
+  const [editingCommission, setEditingCommission] = useState(false);
 
   // La cotización casi nunca se toca: queda resumida en una línea, salvo que falte o que se la quiera cambiar
   const [editingRate, setEditingRate] = useState(false);
@@ -240,7 +257,7 @@ export default function ReservationForm({ editing, prefill, guests, saving, erro
   const offeredRate = rate !== null && status !== 'loading' && rateNumber !== rate ? rate : null;
 
   const submit = handleSubmit(async (values) => {
-    await onSubmit(buildPayload(values, editing));
+    await onSubmit(buildPayload(values, editing, channelCommission));
   });
 
   const field = (name: keyof FormValues) => ({
@@ -264,7 +281,7 @@ export default function ReservationForm({ editing, prefill, guests, saving, erro
           </Field>
 
           <Field id="res-source" label="Canal">
-            <select id="res-source" {...register('source')} className={inputClass(false)}>
+            <select id="res-source" {...register('source', { onChange: () => setValue('commission', '') })} className={inputClass(false)}>
               {editing && !editing.source && <option value="">Sin especificar</option>}
               {RESERVATION_SOURCES.map((source) => (
                 <option key={source} value={source}>
@@ -405,8 +422,10 @@ export default function ReservationForm({ editing, prefill, guests, saving, erro
                 validate: (value, all) => {
                   const totalAmount = toNumber(all.totalAmountARS);
                   return (
-                    !(Number.isFinite(totalAmount) && Number(value) > totalAmount) ||
-                    'La seña no puede ser mayor al total.'
+                    !(Number.isFinite(totalAmount) && Number(value) + paidLater > totalAmount) ||
+                    (paidLater > 0
+                      ? `Con los $${formatMoney(paidLater, 0)} ya cobrados, supera el total.`
+                      : 'La seña no puede ser mayor al total.')
                   );
                 },
               }}
@@ -482,6 +501,46 @@ export default function ReservationForm({ editing, prefill, guests, saving, erro
             </p>
           )}
 
+          {chargesCommission(source) &&
+            (editingCommission || errors.commission ? (
+              <Field
+                id="res-commission"
+                label={`Comisión de ${source} (%)`}
+                className="col-span-2 lg:col-span-1"
+                error={errors.commission?.message}
+                hint={<p className="mt-1 text-xs text-gray-500">Sólo para esta reserva. Vacío: la del canal.</p>}
+              >
+                <Controller
+                  name="commission"
+                  control={control}
+                  rules={{ validate: (value) => value === '' || Number(value) <= 100 || 'Tiene que ser entre 0 y 100.' }}
+                  render={({ field: input }) => (
+                    <MoneyInput
+                      id="res-commission"
+                      {...input}
+                      {...field('commission')}
+                      className={inputClass(Boolean(errors.commission))}
+                    />
+                  )}
+                />
+              </Field>
+            ) : (
+              <p className="col-span-2 self-end text-sm text-gray-700 lg:col-span-1 lg:pb-2">
+                Comisión de {source}:{' '}
+                <span className="font-medium tabular-nums">{String(percent).replace('.', ',')}%</span>{' '}
+                <button
+                  type="button"
+                  onClick={() => setEditingCommission(true)}
+                  className="px-1 font-medium text-indigo-600 underline hover:text-indigo-800"
+                >
+                  Cambiar comisión
+                </button>
+                {percent > 0 && totalNumber > 0 && (
+                  <span className="block text-xs text-gray-500">Son ARS {formatMoney((totalNumber * percent) / 100)}.</span>
+                )}
+              </p>
+            ))}
+
           <Field id="res-comments" label="Comentarios" className="col-span-2 lg:col-span-3">
             <textarea id="res-comments" rows={2} {...register('comments')} className={inputClass(false)} />
           </Field>
@@ -497,7 +556,7 @@ export default function ReservationForm({ editing, prefill, guests, saving, erro
           <SummaryItem label="Seña">
             <Amount ars={depositNumber} rate={effectiveRate} />
           </SummaryItem>
-          <SummaryItem label="Saldo">
+          <SummaryItem label={paidLater > 0 ? `Saldo (cobrados ARS ${formatMoney(paidLater, 0)} después de la seña)` : 'Saldo'}>
             <Amount ars={balanceNumber} rate={effectiveRate} />
           </SummaryItem>
         </dl>

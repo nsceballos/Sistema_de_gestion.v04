@@ -4,13 +4,14 @@ import { es } from 'date-fns/locale';
 import { ArrowUpCircle, ArrowDownCircle } from 'lucide-react';
 import type { Guest } from '../lib/api';
 import { useData } from '../lib/dataContext';
-import { CABINS, todayISO } from '../lib/reservations';
-import { occupiedNights, type Currency } from '../lib/finance';
+import { CABINS, isActive, todayISO } from '../lib/reservations';
+import { incomeOf, occupiedNights, type Currency } from '../lib/finance';
 import { formatMoney } from '../lib/format';
 import FinancialSummary from './finance/FinancialSummary';
 import LoadError from './LoadError';
 import Spinner from './Spinner';
 import TodayPanel from './TodayPanel';
+import UnsettledNotice from './UnsettledNotice';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
 
@@ -50,7 +51,7 @@ interface Props {
 }
 
 export default function Dashboard({ onOpenReservation, onCreateReceipt }: Props) {
-  const { guests: guestsData, expenses: expensesData } = useData();
+  const { guests: guestsData, expenses: expensesData, commissions } = useData();
   const guests = guestsData.items;
   const expenses = expensesData.items;
   const [currency, setCurrency] = useState<Currency>('USD');
@@ -72,13 +73,13 @@ export default function Dashboard({ onOpenReservation, onCreateReceipt }: Props)
 
   // ── Actividad reciente (últimos 12 movimientos) ────────────────────────
   const recentActivity = useMemo<ActivityItem[]>(() => {
-    const incomeItems: ActivityItem[] = guests.map((g) => ({
+    const incomeItems: ActivityItem[] = guests.filter((g) => isActive(g) || g.retained_ars > 0).map((g) => ({
       id: `g-${g.id}`,
       date: g.check_in_date,
       type: 'ingreso',
-      description: `${g.guest_name.trim() ? `${g.guest_name.trim()} · ` : ''}Cabaña ${g.cabin_number} · ${plural(g.num_nights, 'noche', 'noches')}`,
-      amount_usd: g.total_amount_usd,
-      amount_ars: g.total_amount_ars,
+      description: `${g.guest_name.trim() ? `${g.guest_name.trim()} · ` : ''}Cabaña ${g.cabin_number} · ${isActive(g) ? plural(g.num_nights, 'noche', 'noches') : 'cancelada'}`,
+      amount_usd: incomeOf(g, 'USD'),
+      amount_ars: incomeOf(g, 'ARS'),
     }));
 
     const expenseItems: ActivityItem[] = expenses.map((e) => ({
@@ -107,8 +108,11 @@ export default function Dashboard({ onOpenReservation, onCreateReceipt }: Props)
 
       {guestsData.error && <LoadError message={guestsData.error} onRetry={() => void guestsData.load()} />}
       {expensesData.error && <LoadError message={expensesData.error} onRetry={() => void expensesData.load()} />}
+      {commissions.error && <LoadError message={commissions.error} onRetry={() => void commissions.load()} />}
 
       <TodayPanel guests={guests} today={today} onOpen={onOpenReservation} onCreateReceipt={onCreateReceipt} />
+
+      <UnsettledNotice guests={guests} today={today} onOpen={onOpenReservation} />
 
       {/* ── Ocupación del mes ── */}
       <section className="bg-white shadow-sm rounded-xl p-4 sm:p-6">
@@ -141,6 +145,7 @@ export default function Dashboard({ onOpenReservation, onCreateReceipt }: Props)
       <FinancialSummary
         guests={guests}
         expenses={expenses}
+        commissions={commissions.items}
         today={today}
         currency={currency}
         onCurrencyChange={setCurrency}

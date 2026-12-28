@@ -138,7 +138,8 @@ La base de datos sigue siendo Google Sheets.
   una dirección por sección, límite de intentos de login y números guardados como números en la planilla.
 - **Etapa 2, uso diario** (hecha): panel "Hoy" con llegadas, salidas y saldos, buscador, próximas llegadas primero,
   calendario que se puede tocar, datos compartidos entre pantallas e ícono para instalarla en el celular.
-- **Etapa 3, control del dinero** (pendiente): registro de pagos, cobrado y pendiente por separado, comisiones por canal,
-  reservas canceladas, gastos por cabaña y repetidos.
+- **Etapa 3, control del dinero** (hecha): cobros de cada reserva (hoja `Pagos`), saldos por confirmar, comisión de Booking
+  (15 % si la hoja `Comisiones` no dice otra cosa; en Airbnb y Directo el monto cargado es el final), reservas canceladas
+  (`cancelled_at` y `retained_ars` en `Huespedes`), gastos por cabaña y mensuales (`cabin_number` y `recurring` en `Gastos`).
 - **Etapa 4, canales** (pendiente): sincronizar los calendarios de Booking y Airbnb.
 - **Pendiente de permiso del dueño**: convertir a número los montos que ya están guardados como texto en la planilla.

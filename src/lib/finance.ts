@@ -3,7 +3,8 @@ import {
   isValid, parseISO, startOfMonth, subDays, subMonths, subYears,
 } from 'date-fns';
 import { es } from 'date-fns/locale';
-import type { Expense, Guest } from './api';
+import type { Commission, Expense, Guest, ReservationSource } from './api';
+import { isActive } from './reservations.ts';
 
 // Cálculos del resumen financiero. Todo trabaja con fechas YYYY-MM-DD (se comparan como texto) para
 // evitar corrimientos por zona horaria. Los ingresos se asignan a la fecha de entrada de la reserva.
@@ -150,13 +151,13 @@ export function monthsUntil(range: DateRange, count: number): DateRange[] {
  * se cuentan dos veces.
  */
 export function occupiedNights(
-  guests: Pick<Guest, 'cabin_number' | 'check_in_date' | 'check_out_date'>[],
+  guests: (Pick<Guest, 'cabin_number' | 'check_in_date' | 'check_out_date'> & Partial<Pick<Guest, 'cancelled_at'>>)[],
   cabin: number,
   range: DateRange,
 ): number {
   const occupied = new Set<string>();
   for (const guest of guests) {
-    if (guest.cabin_number !== cabin) continue;
+    if (guest.cabin_number !== cabin || !isActive(guest)) continue;
     const checkIn = parseISO(day(guest.check_in_date));
     const checkOut = parseISO(day(guest.check_out_date));
     if (!isValid(checkIn) || !isValid(checkOut)) continue;
@@ -169,11 +170,37 @@ export function occupiedNights(
   return occupied.size;
 }
 
+/** En los demás canales el monto cargado ya es el final */
+export const chargesCommission = (source: ReservationSource): boolean => source === 'Booking';
+
+/** Lo que cobra el canal por una reserva, en %: el propio de la reserva o, si no tiene, el del canal */
+export function commissionPercent(
+  guest: { source: ReservationSource; commission_percent?: number | null },
+  commissions: Commission[],
+): number {
+  if (!chargesCommission(guest.source)) return 0;
+  return guest.commission_percent ?? commissions.find(({ id }) => id === guest.source)?.percent ?? 0;
+}
+
+/** Lo que ingresa por una reserva: el total o, si se canceló, lo que no se devolvió */
+export function incomeOf(guest: Guest, currency: Currency): number {
+  if (isActive(guest)) return currency === 'USD' ? guest.total_amount_usd : guest.total_amount_ars;
+  if (currency === 'ARS') return guest.retained_ars;
+  return guest.total_amount_ars > 0 ? (guest.retained_ars * guest.total_amount_usd) / guest.total_amount_ars : 0;
+}
+
+export const SHARED_EXPENSES = 'Las dos cabañas';
+
 export interface FinancialSummary {
   income: number;
+  /** Parte de los ingresos que todavía no está registrada como cobrada */
+  pending: number;
+  /** Gastos cargados más comisiones */
   expenses: number;
+  /** Comisiones de los canales, ya incluidas en `expenses` */
+  commissions: number;
   profit: number;
-  /** Reservas con entrada en el período */
+  /** Reservas vigentes con entrada en el período */
   reservations: number;
   /** De esas, las que todavía no empezaron */
   upcoming: number;
@@ -186,6 +213,11 @@ export interface FinancialSummary {
   incomeByCabin: Map<string, number>;
   incomeBySource: Map<string, number>;
   expensesByCategory: Map<string, number>;
+  expensesByCabin: Map<string, number>;
+  /** Ingresos menos comisiones, gastos propios y la parte que le toca de los compartidos */
+  profitByCabin: Map<string, number>;
+  /** Hay gastos asignados a una cabaña: sin eso, separar por cabaña no dice nada */
+  hasCabinExpenses: boolean;
   /** false si no hay ninguna reserva ni gasto cargado en el período */
   hasData: boolean;
 }
@@ -199,28 +231,51 @@ export function summarize(
   currency: Currency,
   cabins: readonly number[],
   today: string,
+  commissions: Commission[] = [],
 ): FinancialSummary {
   const incomeByCabin = new Map<string, number>();
   const incomeBySource = new Map<string, number>();
   const expensesByCategory = new Map<string, number>();
+  const expensesByCabin = new Map<string, number>();
+  const profitByCabin = new Map<string, number>(cabins.map((cabin) => [`Cabaña ${cabin}`, 0]));
 
-  const stays = guests.filter((guest) => inRange(guest.check_in_date, range));
+  const inPeriod = guests.filter((guest) => inRange(guest.check_in_date, range));
+  const stays = inPeriod.filter(isActive);
   let income = 0;
+  let pending = 0;
+  let totalCommissions = 0;
+  /** Sin lo retenido de canceladas, que no tiene noches */
+  let stayIncome = 0;
   let stayNights = 0;
-  for (const guest of stays) {
-    const amount = currency === 'USD' ? guest.total_amount_usd : guest.total_amount_ars;
+  for (const guest of inPeriod) {
+    const amount = incomeOf(guest, currency);
+    if (!isActive(guest) && amount === 0) continue;
     income += amount;
-    stayNights += guest.num_nights;
+    add(profitByCabin, `Cabaña ${guest.cabin_number}`, amount);
+    if (isActive(guest)) {
+      stayIncome += amount;
+      stayNights += guest.num_nights;
+      pending += Math.max(0, (currency === 'USD' ? guest.balance_usd : guest.balance_ars) || 0);
+      const commission = (amount * commissionPercent(guest, commissions)) / 100;
+      if (commission > 0) {
+        totalCommissions += commission;
+        add(expensesByCategory, `Comisión ${guest.source}`, commission);
+        add(profitByCabin, `Cabaña ${guest.cabin_number}`, -commission);
+      }
+    }
     add(incomeByCabin, `Cabaña ${guest.cabin_number}`, amount);
     add(incomeBySource, guest.source || 'Sin especificar', amount);
   }
 
   const spent = expenses.filter((expense) => inRange(expense.expense_date, range));
-  let totalExpenses = 0;
+  let totalExpenses = totalCommissions;
   for (const expense of spent) {
     const amount = currency === 'USD' ? expense.amount_usd : expense.amount_ars;
     totalExpenses += amount;
     add(expensesByCategory, expense.category.trim() || 'Sin categoría', amount);
+    add(expensesByCabin, expense.cabin_number ? `Cabaña ${expense.cabin_number}` : SHARED_EXPENSES, amount);
+    if (expense.cabin_number) add(profitByCabin, `Cabaña ${expense.cabin_number}`, -amount);
+    else for (const cabin of cabins) add(profitByCabin, `Cabaña ${cabin}`, -amount / cabins.length);
   }
 
   const nights = cabins.reduce((sum, cabin) => sum + occupiedNights(guests, cabin, range), 0);
@@ -228,18 +283,23 @@ export function summarize(
 
   return {
     income,
+    pending,
     expenses: totalExpenses,
+    commissions: totalCommissions,
     profit: income - totalExpenses,
     reservations: stays.length,
     upcoming: stays.filter((guest) => day(guest.check_in_date) > today).length,
-    averageRate: stayNights > 0 ? income / stayNights : null,
+    averageRate: stayNights > 0 ? stayIncome / stayNights : null,
     occupiedNights: nights,
     availableNights: available,
     occupancy: available > 0 ? (nights / available) * 100 : 0,
     incomeByCabin,
     incomeBySource,
     expensesByCategory,
-    hasData: stays.length > 0 || spent.length > 0,
+    expensesByCabin,
+    profitByCabin,
+    hasCabinExpenses: spent.some((expense) => Boolean(expense.cabin_number)),
+    hasData: stays.length > 0 || income > 0 || spent.length > 0,
   };
 }
 
