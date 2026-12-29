@@ -141,5 +141,9 @@ La base de datos sigue siendo Google Sheets.
 - **Etapa 3, control del dinero** (hecha): cobros de cada reserva (hoja `Pagos`), saldos por confirmar, comisión de Booking
   (15 % si la hoja `Comisiones` no dice otra cosa; en Airbnb y Directo el monto cargado es el final), reservas canceladas
   (`cancelled_at` y `retained_ars` en `Huespedes`), gastos por cabaña y mensuales (`cabin_number` y `recurring` en `Gastos`).
-- **Etapa 4, canales** (pendiente): sincronizar los calendarios de Booking y Airbnb.
+- **Etapa 4, canales** (hecha): calendarios iCal de Booking y Airbnb en los dos sentidos (hoja `Calendarios`). La app lee el
+  de cada canal y avisa en el Panel las reservas sin cargar, las fechas que no coinciden, las posibles reservas dobles y las
+  que el canal ya no tiene; no carga ni modifica nada sola. A cada canal le ofrece un calendario con las fechas ocupadas
+  por los demás (`/api/ical/<canal>-<cabaña>-<clave>.ics`), sin datos del huésped. La clave sale de `JWT_SECRET`: si se
+  cambia, hay que volver a pegar esos enlaces en Booking y Airbnb.
 - **Pendiente de permiso del dueño**: convertir a número los montos que ya están guardados como texto en la planilla.

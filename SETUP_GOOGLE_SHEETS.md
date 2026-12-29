@@ -40,7 +40,7 @@ Esta aplicación usa **Google Sheets** como base de datos para almacenar usuario
 3. Asígnale el rol **Editor**
 4. Haz clic en **Enviar**
 
-La aplicación creará automáticamente las hojas necesarias (`Usuarios`, `Huespedes`, `Gastos`, `Reservas`, `Recibos`, `Pagos` y `Comisiones`) la primera vez que arranque.
+La aplicación creará automáticamente las hojas necesarias (`Usuarios`, `Huespedes`, `Gastos`, `Reservas`, `Recibos`, `Pagos`, `Comisiones` y `Calendarios`) la primera vez que arranque.
 
 ---
 
@@ -155,6 +155,7 @@ La aplicación crea y gestiona automáticamente estas hojas:
 | **Recibos** | Recibos de reserva emitidos: número correlativo, fecha, huésped, monto, concepto y datos del hospedaje |
 | **Pagos** | Cobros de cada reserva posteriores a la seña (`guest_id` es el `id` de la fila en `Huespedes`) |
 | **Comisiones** | Porcentaje que descuenta Booking. Vacía = 15 %; se completa al cambiarlo desde la app |
+| **Calendarios** | Enlaces de calendario de Booking y Airbnb por cabaña (`Booking-1`, …). Son privados: quien los tenga ve las fechas ocupadas. También las fechas marcadas como "No es una reserva" |
 
 ### Columnas nuevas (se agregan solas)
 

@@ -8,6 +8,7 @@ import guestsRoutes from './routes/guests.js';
 import expensesRoutes from './routes/expenses.js';
 import receiptsRoutes from './routes/receipts.js';
 import commissionsRoutes from './routes/commissions.js';
+import { calendarsRouter, icalRouter } from './routes/calendars.js';
 
 dotenv.config({ path: new URL('../.env', import.meta.url).pathname });
 
@@ -56,6 +57,8 @@ app.use('/api/guests', guestsRoutes);
 app.use('/api/expenses', expensesRoutes);
 app.use('/api/receipts', receiptsRoutes);
 app.use('/api/commissions', commissionsRoutes);
+app.use('/api/calendars', calendarsRouter);
+app.use('/api/ical', icalRouter);
 
 // Health check — sin pasar por el middleware de inicialización de Sheets
 app.get('/api/health', (_req, res) => {

@@ -2,20 +2,23 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { format, isValid, parseISO } from 'date-fns';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import type { Guest, GuestPayload, ReservationSource } from '../../lib/api';
+import { channelBlocks } from '../../lib/channels';
 import { useData } from '../../lib/dataContext';
 import { chargesCommission, commissionPercent } from '../../lib/finance';
 import { formatMoney } from '../../lib/format';
 import { useDraft } from '../../lib/drafts';
 import { toWhatsAppPhone } from '../../lib/phone';
-import { CABINS, RESERVATION_SOURCES, findOverlaps } from '../../lib/reservations';
+import { CABINS, RESERVATION_SOURCES, findOverlaps, todayISO } from '../../lib/reservations';
 import { rateFromRecord, toUSD, useExchangeRate, type ExchangeRateStatus } from '../../lib/useExchangeRate';
 import MoneyInput from '../MoneyInput';
 import { countNights, formatDay } from './utils';
 
-/** Datos que ya vienen elegidos al crear una reserva desde el calendario */
+/** Datos que ya vienen elegidos al crear una reserva desde el calendario o desde un canal */
 export interface ReservationPrefill {
   checkIn: string;
+  checkOut?: string;
   cabin: number;
+  source?: ReservationSource;
 }
 
 /** Todos los valores del formulario son strings (así se evita NaN con los inputs vacíos) */
@@ -74,11 +77,11 @@ function initialValues(editing: Guest | null, rate: number | null, prefill?: Res
   }
   return {
     guestName: '',
-    source: 'Directo',
+    source: prefill?.source ?? 'Directo',
     phoneNumber: '',
     cabinNumber: String(prefill?.cabin ?? CABINS[0]),
     checkInDate: prefill?.checkIn ?? '',
-    checkOutDate: '',
+    checkOutDate: prefill?.checkOut ?? '',
     numGuests: '',
     totalAmountARS: '',
     depositARS: '0',
@@ -236,7 +239,14 @@ export default function ReservationForm({ editing, prefill, guests, saving, erro
   const paidLater = editing ? editing.payments.reduce((sum, payment) => sum + payment.amount_ars, 0) : 0;
   const balanceNumber = totalNumber - depositNumber - paidLater; // NaN si falta alguno
 
-  const { items: commissions } = useData().commissions;
+  const { commissions: { items: commissions }, calendars: { items: calendars } } = useData();
+  /** Fechas que otro canal da por ocupadas y todavía no se ven como reserva acá */
+  const channelBlock =
+    nights === null || conflict
+      ? undefined
+      : channelBlocks(calendars, guests, todayISO()).find(
+          (block) => block.cabin === Number(cabin) && block.source !== source && block.start < checkOut && checkIn < block.end,
+        );
   const channelCommission = commissions.find(({ id }) => id === source)?.percent ?? null;
   const percent = commissionPercent({ source, commission_percent: commission === '' ? null : Number(commission) }, commissions);
   const [editingCommission, setEditingCommission] = useState(false);
@@ -369,6 +379,11 @@ export default function ReservationForm({ editing, prefill, guests, saving, erro
                   ) : (
                     'La otra cabaña tampoco está libre.'
                   )}
+                </p>
+              ) : channelBlock ? (
+                <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
+                  La Cabaña {cabin} figura ocupada en {channelBlock.source} del {formatDay(channelBlock.start)} al{' '}
+                  {formatDay(channelBlock.end)}. Revisalo antes de confirmar.
                 </p>
               ) : (
                 <p className="text-green-700">Cabaña {cabin} libre en esas fechas.</p>

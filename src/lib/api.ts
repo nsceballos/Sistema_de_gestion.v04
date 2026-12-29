@@ -325,3 +325,43 @@ export const receiptsApi = {
   restore: (row: DeletedRow) =>
     request<Receipt>('/receipts/restore', { method: 'POST', body: JSON.stringify({ row }) }),
 };
+
+// ── Calendarios de Booking y Airbnb ───────────────────────────────────────
+
+export type ChannelSource = 'Booking' | 'Airbnb';
+
+/** Fechas ocupadas en un canal */
+export interface ChannelEvent {
+  /** YYYY-MM-DD */
+  start: string;
+  /** Día de salida */
+  end: string;
+  /** 'blocked': el canal avisa que son fechas cerradas y no una reserva (sólo Airbnb lo distingue) */
+  kind: 'reserved' | 'blocked';
+  /** Enlace a la reserva en el canal, o '' */
+  url: string;
+  /** Se marcó como "No es una reserva" */
+  ignored: boolean;
+}
+
+export interface ChannelCalendar {
+  /** 'Booking-1' */
+  id: string;
+  source: ChannelSource;
+  cabin_number: number;
+  /** Dirección del calendario que hay que pegar en el canal, sin el dominio */
+  export_path: string;
+  connected: boolean;
+  /** Por qué no se pudo leer; '' si está todo bien */
+  error: string;
+  events: ChannelEvent[];
+}
+
+export const calendarsApi = {
+  getAll: () => request<ChannelCalendar[]>('/calendars'),
+  connect: (id: string, url: string) =>
+    request<ChannelCalendar>(`/calendars/${id}`, { method: 'PUT', body: JSON.stringify({ url }) }),
+  disconnect: (id: string) => request<ChannelCalendar>(`/calendars/${id}`, { method: 'DELETE' }),
+  setIgnored: (id: string, { start, end }: Pick<ChannelEvent, 'start' | 'end'>, ignored: boolean) =>
+    request<{ ignored: boolean }>(`/calendars/${id}/ignored`, { method: 'PUT', body: JSON.stringify({ start, end, ignored }) }),
+};

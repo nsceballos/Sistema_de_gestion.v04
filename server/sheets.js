@@ -48,6 +48,7 @@ export const SHEET_NAMES = {
   RECEIPTS: 'Recibos',
   PAYMENTS: 'Pagos',
   COMMISSIONS: 'Comisiones',
+  CALENDARS: 'Calendarios',
 };
 
 // Columnas que necesita la app en cada hoja. Las columnas nuevas van SIEMPRE al final:
@@ -75,6 +76,8 @@ const SHEET_HEADERS = {
   [SHEET_NAMES.PAYMENTS]: ['id', 'guest_id', 'payment_date', 'amount_ars', 'method', 'note', 'created_at'],
   // Una fila por canal: el id es el nombre del canal
   [SHEET_NAMES.COMMISSIONS]: ['id', 'percent', 'updated_at'],
+  // Enlaces iCal de Booking y Airbnb (privados), y los cierres marcados como "no es una reserva"
+  [SHEET_NAMES.CALENDARS]: ['id', 'url', 'updated_at'],
 };
 
 // ── Cliente de Google Sheets (uno por proceso) ──────────────────────────────

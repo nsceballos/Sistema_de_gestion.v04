@@ -7,9 +7,11 @@ import { useData } from '../lib/dataContext';
 import { CABINS, isActive, todayISO } from '../lib/reservations';
 import { incomeOf, occupiedNights, type Currency } from '../lib/finance';
 import { formatMoney } from '../lib/format';
+import ChannelNotice from './channels/ChannelNotice';
 import FinancialSummary from './finance/FinancialSummary';
 import LoadError from './LoadError';
 import Spinner from './Spinner';
+import type { ReservationPrefill } from './reservations/ReservationForm';
 import TodayPanel from './TodayPanel';
 import UnsettledNotice from './UnsettledNotice';
 
@@ -48,9 +50,11 @@ interface CabinOccupancy {
 interface Props {
   onOpenReservation: (guest: Guest) => void;
   onCreateReceipt: (guest: Guest) => void;
+  /** Abre el formulario de una reserva nueva con esos datos */
+  onAddReservation: (prefill: ReservationPrefill) => void;
 }
 
-export default function Dashboard({ onOpenReservation, onCreateReceipt }: Props) {
+export default function Dashboard({ onOpenReservation, onCreateReceipt, onAddReservation }: Props) {
   const { guests: guestsData, expenses: expensesData, commissions } = useData();
   const guests = guestsData.items;
   const expenses = expensesData.items;
@@ -111,6 +115,11 @@ export default function Dashboard({ onOpenReservation, onCreateReceipt }: Props)
       {commissions.error && <LoadError message={commissions.error} onRetry={() => void commissions.load()} />}
 
       <TodayPanel guests={guests} today={today} onOpen={onOpenReservation} onCreateReceipt={onCreateReceipt} />
+
+      {/* Sin las reservas cargadas, todo lo del canal parecería nuevo */}
+      {guestsData.loaded && (
+        <ChannelNotice guests={guests} today={today} onOpen={onOpenReservation} onAdd={onAddReservation} />
+      )}
 
       <UnsettledNotice guests={guests} today={today} onOpen={onOpenReservation} />
 

@@ -1,11 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileDown, Plus } from 'lucide-react';
+import { FileDown, Plus, RefreshCcwDot } from 'lucide-react';
 import { ApiError, guestsApi, type Guest, type GuestPayload } from '../lib/api';
 import { useData } from '../lib/dataContext';
 import { confirmDiscard } from '../lib/drafts';
 import { errorMessage } from '../lib/format';
 import { freeCabins, getReservationStatus, isPastOrCancelled, matchesSearch, sortForList, todayISO } from '../lib/reservations';
 import { useToast } from '../lib/toastContext';
+import ChannelSettings from './channels/ChannelSettings';
 import ErrorBoundary from './ErrorBoundary';
 import LoadError from './LoadError';
 import Spinner from './Spinner';
@@ -24,21 +25,26 @@ const ReservationCalendar = lazy(() => import('./ReservationCalendar'));
 const PAST_IN_ALL = 5;
 const PAST_PAGE = 20;
 
+/** Pedido de abrir el formulario desde otra pantalla: editar una reserva, o una nueva con datos ya elegidos */
+export interface ReservationRequest {
+  guest: Guest | null;
+  prefill: ReservationPrefill | null;
+}
+
 interface Props {
   /** Abre la pantalla de recibos con esta reserva elegida */
   onCreateReceipt: (guest: Guest) => void;
   /** Abre la ficha de una reserva */
   onOpenDetail: (guest: Guest) => void;
-  /** Reserva que se pidió editar desde otra pantalla */
-  editRequest: Guest | null;
-  onEditRequestConsumed: () => void;
+  formRequest: ReservationRequest | null;
+  onFormRequestConsumed: () => void;
 }
 
 export default function ReservationManagement({
   onCreateReceipt,
   onOpenDetail,
-  editRequest,
-  onEditRequestConsumed,
+  formRequest,
+  onFormRequestConsumed,
 }: Props) {
   const { items: guests, loaded, error, load, upsert } = useData().guests;
   const toast = useToast();
@@ -56,6 +62,7 @@ export default function ReservationManagement({
   const [filter, setFilter] = useState<ReservationFilter>('all');
   const [search, setSearch] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [showChannels, setShowChannels] = useState(false);
   const [morePast, setMorePast] = useState(0);
   const topRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLDivElement>(null);
@@ -118,10 +125,10 @@ export default function ReservationManagement({
   }, []);
 
   useEffect(() => {
-    if (!editRequest) return;
-    onEditRequestConsumed();
-    openForm(editRequest);
-  }, [editRequest, onEditRequestConsumed, openForm]);
+    if (!formRequest) return;
+    onFormRequestConsumed();
+    openForm(formRequest.guest, formRequest.prefill);
+  }, [formRequest, onFormRequestConsumed, openForm]);
 
   // Si se elimina la reserva que se está editando, el formulario ya no tiene sentido
   const editingGone = editingGuest !== null && loaded && !guests.some((guest) => guest.id === editingGuest.id);
@@ -220,10 +227,23 @@ export default function ReservationManagement({
         </div>
       )}
 
+      {showChannels ? (
+        <ChannelSettings onClose={() => setShowChannels(false)} />
+      ) : (
+        <button
+          type="button"
+          onClick={() => setShowChannels(true)}
+          className="mb-4 inline-flex w-full items-center justify-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 sm:w-auto"
+        >
+          <RefreshCcwDot className="h-4 w-4" aria-hidden="true" />
+          Conectar Booking y Airbnb
+        </button>
+      )}
+
       {calendarView === 'calendar' ? (
         <ErrorBoundary>
           <Suspense fallback={<Spinner />}>
-            <ReservationCalendar guests={guests} onSelect={onOpenDetail} onDayClick={handleDayClick} />
+            <ReservationCalendar guests={guests} onSelect={onOpenDetail} onDayClick={handleDayClick} onAdd={(initial) => openForm(null, initial)} />
           </Suspense>
         </ErrorBoundary>
       ) : (

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { commissionsApi, expensesApi, guestsApi, receiptsApi, type Commission, type Expense, type Guest, type Receipt } from './api';
+import { calendarsApi, commissionsApi, expensesApi, guestsApi, receiptsApi, type ChannelCalendar, type Commission, type Expense, type Guest, type Receipt } from './api';
 import { DataContext, type AppData, type Resource } from './dataContext';
 import { errorMessage } from './format';
 
@@ -70,6 +70,7 @@ function useResource<T extends { id: string }>(
 const byCheckIn = (a: Guest, b: Guest) => b.check_in_date.localeCompare(a.check_in_date);
 const byExpenseDate = (a: Expense, b: Expense) => b.expense_date.localeCompare(a.expense_date);
 const bySource = (a: Commission, b: Commission) => a.id.localeCompare(b.id);
+const byCalendar = (a: ChannelCalendar, b: ChannelCalendar) => b.source.localeCompare(a.source) || a.cabin_number - b.cabin_number;
 const byNumber = (a: Receipt, b: Receipt) => b.number - a.number;
 
 interface Props {
@@ -85,24 +86,27 @@ export function DataProvider({ token, withReceipts, children }: Props) {
   const guests = useResource(guestsApi.getAll, byCheckIn, 'Error al cargar las reservas');
   const expenses = useResource(expensesApi.getAll, byExpenseDate, 'Error al cargar los gastos');
   const commissions = useResource(commissionsApi.getAll, bySource, 'Error al cargar las comisiones');
+  const calendars = useResource(calendarsApi.getAll, byCalendar, 'Error al cargar los calendarios de Booking y Airbnb');
   const receipts = useResource(receiptsApi.getAll, byNumber, 'Error al cargar los recibos');
 
   const loadGuests = guests.load;
   const loadExpenses = expenses.load;
   const loadCommissions = commissions.load;
+  const loadCalendars = calendars.load;
   const loadReceipts = receipts.load;
 
   const refresh = useCallback(async () => {
-    const results = await Promise.all([loadGuests(), loadExpenses(), loadCommissions(), ...(withReceipts ? [loadReceipts()] : [])]);
+    const results = await Promise.all([loadGuests(), loadExpenses(), loadCommissions(), loadCalendars(), ...(withReceipts ? [loadReceipts()] : [])]);
     return results.every(Boolean);
-  }, [loadGuests, loadExpenses, loadCommissions, loadReceipts, withReceipts]);
+  }, [loadGuests, loadExpenses, loadCommissions, loadCalendars, loadReceipts, withReceipts]);
 
   useEffect(() => {
     if (!token) return;
     void loadGuests();
     void loadExpenses();
     void loadCommissions();
-  }, [token, loadGuests, loadExpenses, loadCommissions]);
+    void loadCalendars();
+  }, [token, loadGuests, loadExpenses, loadCommissions, loadCalendars]);
 
   useEffect(() => {
     if (token && withReceipts) void loadReceipts();
@@ -118,10 +122,10 @@ export function DataProvider({ token, withReceipts, children }: Props) {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [token, refresh, guestsLoadedAt]);
 
-  const refreshing = guests.loading || expenses.loading || commissions.loading || receipts.loading;
+  const refreshing = guests.loading || expenses.loading || commissions.loading || calendars.loading || receipts.loading;
   const value = useMemo<AppData>(
-    () => ({ guests, expenses, commissions, receipts, refreshing, refresh }),
-    [guests, expenses, commissions, receipts, refreshing, refresh],
+    () => ({ guests, expenses, commissions, calendars, receipts, refreshing, refresh }),
+    [guests, expenses, commissions, calendars, receipts, refreshing, refresh],
   );
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }
