@@ -8,7 +8,7 @@ import {
   formatReceiptAmount,
   formatReceiptDate,
   formatReceiptNumber,
-} from './receipts';
+} from './receipts.ts';
 
 /** Lo que se imprime en el recibo */
 export type ReceiptPdfData = Pick<
@@ -154,7 +154,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 /** Logo como data URL; se descarga una sola vez (si falla, se reintenta la próxima) */
-function loadLogo(): Promise<string> {
+export function loadLogo(): Promise<string> {
   if (!logoCache) {
     logoCache = fetch(RECEIPT_LOGO_URL)
       .then(async (res) => {
@@ -267,6 +267,17 @@ function fitDetail(doc: jsPDF, text: string, maxW: number, maxH: number): Detail
   };
 }
 
+/** Logo alineado a la derecha en `right` */
+export function drawLogo(doc: jsPDF, logo: string, right: number, top: number, h: number): void {
+  try {
+    const { width, height } = doc.getImageProperties(logo);
+    const w = (h * width) / height;
+    doc.addImage(logo, 'PNG', right - w, top, w, h, 'logo');
+  } catch {
+    // Sin logo: el documento sigue siendo válido
+  }
+}
+
 function drawHeader(doc: jsPDF, number: string, logo: string | null): void {
   doc.setFillColor(RECEIPT_GREEN);
   doc.rect(0, 0, PAGE_W, HEADER_H, 'F');
@@ -282,14 +293,7 @@ function drawHeader(doc: jsPDF, number: string, logo: string | null): void {
   setFont(doc, 'bold', NUMBER_PT);
   doc.text(`N° ${number}`, MARGIN_X, top + titleCap + gap + numberCap);
 
-  if (!logo) return;
-  try {
-    const { width, height } = doc.getImageProperties(logo);
-    const w = (LOGO_H * width) / height;
-    doc.addImage(logo, 'PNG', PAGE_W - MARGIN_X - w, (HEADER_H - LOGO_H) / 2, w, LOGO_H, 'logo');
-  } catch {
-    // Sin logo: el recibo sigue siendo válido
-  }
+  if (logo) drawLogo(doc, logo, PAGE_W - MARGIN_X, (HEADER_H - LOGO_H) / 2, LOGO_H);
 }
 
 function drawFooter(doc: jsPDF): void {

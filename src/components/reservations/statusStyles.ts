@@ -62,6 +62,15 @@ export const FILTER_OPTIONS: { value: ReservationFilter; label: string }[] = [
   { value: 'cancelled', label: 'Canceladas' },
 ];
 
+/** Título del PDF que se exporta con cada filtro */
+export const EXPORT_TITLES: Record<ReservationFilter, string> = {
+  all: 'Reservas',
+  upcoming: 'Próximas reservas',
+  ongoing: 'Reservas en curso',
+  past: 'Reservas finalizadas',
+  cancelled: 'Reservas canceladas',
+};
+
 /** Leyenda: nombre en singular de cada estado, en el orden en que se muestran */
 export const LEGEND_ITEMS: { status: ReservationStatus; label: string }[] = [
   { status: 'past', label: 'Finalizada' },

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { FileDown, Plus } from 'lucide-react';
 import { ApiError, guestsApi, type Guest, type GuestPayload } from '../lib/api';
 import { useData } from '../lib/dataContext';
 import { confirmDiscard } from '../lib/drafts';
@@ -9,11 +9,12 @@ import { useToast } from '../lib/toastContext';
 import ErrorBoundary from './ErrorBoundary';
 import LoadError from './LoadError';
 import Spinner from './Spinner';
+import ExportPanel from './reservations/ExportPanel';
 import ListToolbar from './reservations/ListToolbar';
 import ReservationCards from './reservations/ReservationCards';
 import ReservationForm, { type ReservationPrefill } from './reservations/ReservationForm';
 import ReservationTable from './reservations/ReservationTable';
-import type { ReservationFilter } from './reservations/statusStyles';
+import { EXPORT_TITLES, type ReservationFilter } from './reservations/statusStyles';
 import { useCancelReservation } from './reservations/useCancelReservation';
 import { useDeleteReservation } from './reservations/useDeleteReservation';
 
@@ -54,6 +55,7 @@ export default function ReservationManagement({
   const [calendarView, setCalendarView] = useState<'list' | 'calendar'>('list');
   const [filter, setFilter] = useState<ReservationFilter>('all');
   const [search, setSearch] = useState('');
+  const [exporting, setExporting] = useState(false);
   const [morePast, setMorePast] = useState(0);
   const topRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLDivElement>(null);
@@ -88,6 +90,16 @@ export default function ReservationManagement({
       return filter === 'cancelled' || !isPastOrCancelled(status) || past++ < pastLimit;
     });
   }, [matching, filter, today, pastLimit]);
+
+  /** Todas las del filtro, también las que la lista esconde. Las canceladas sólo si se filtra por ellas: el PDF no muestra el estado */
+  const exportGuests = useMemo(
+    () =>
+      matching.filter((guest) => {
+        const status = getReservationStatus(guest, today);
+        return filter === 'all' ? status !== 'cancelled' : status === filter;
+      }),
+    [matching, filter, today],
+  );
 
   const openForm = useCallback((guest: Guest | null, initial: ReservationPrefill | null = null) => {
     if (!confirmDiscard('reservation')) return;
@@ -226,6 +238,20 @@ export default function ReservationManagement({
             search={search}
             onSearchChange={setSearch}
           />
+          {exporting ? (
+            <ExportPanel guests={exportGuests} title={EXPORT_TITLES[filter]} onClose={() => setExporting(false)} />
+          ) : (
+            exportGuests.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setExporting(true)}
+                className="mb-4 inline-flex w-full items-center justify-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 sm:w-auto"
+              >
+                <FileDown className="h-4 w-4" aria-hidden="true" />
+                Exportar PDF
+              </button>
+            )
+          )}
           {visibleGuests.length === 0 && hiddenPast === 0 ? (
             <p className="py-8 text-center text-gray-500">
               {search.trim()
