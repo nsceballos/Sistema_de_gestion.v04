@@ -3,7 +3,7 @@ import type { jsPDF } from 'jspdf';
 import type { Guest } from './api';
 import { drawLogo, loadLogo, toPdfText } from './receiptPdf.ts';
 import { RECEIPT_GREEN } from './receipts.ts';
-import { getReservationStatus, isPastOrCancelled, todayISO } from './reservations.ts';
+import { todayISO } from './reservations.ts';
 
 // ── Medidas en mm (A4 vertical: entran más reservas por hoja) ───────────────────
 const PAGE_W = 210;
@@ -48,51 +48,41 @@ export const reservationCells = (guest: Guest): string[] =>
     guest.comments ?? '',
   ].map(toPdfText);
 
-type Row =
-  | { kind: 'section'; title: string; height: number }
-  | { kind: 'guest'; cells: string[][]; height: number };
+interface Row {
+  cells: string[][];
+  height: number;
+}
 
 const lineHeight = (pt: number) => pt * MM_PER_PT * LINE_FACTOR;
 const rowHeight = (lines: number, pt: number) => 2 * PAD_Y + lines * lineHeight(pt);
 
-function buildRows(doc: jsPDF, guests: Guest[], today: string, pt: number): Row[] {
-  const done = (guest: Guest) => isPastOrCancelled(getReservationStatus(guest, today));
-  const groups = [
-    { title: 'En curso y próximas', guests: guests.filter((guest) => !done(guest)) },
-    { title: 'Finalizadas', guests: guests.filter(done) },
-  ].filter((group) => group.guests.length > 0);
-
+function buildRows(doc: jsPDF, guests: Guest[], pt: number): Row[] {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(pt);
-  return groups.flatMap((group) => [
-    // Con un solo grupo, el título de la hoja ya dice cuáles son
-    ...(groups.length > 1 ? [{ kind: 'section' as const, title: group.title, height: rowHeight(1, pt) }] : []),
-    ...group.guests.flatMap((guest): Row[] => {
-      const cells = reservationCells(guest).map(
-        (text, i): string[] => (text ? doc.splitTextToSize(text, PDF_COLUMNS[i].width - 2 * PAD_X) : []),
-      );
-      const total = Math.max(...cells.map((lines) => lines.length));
-      return Array.from({ length: Math.ceil(total / MAX_LINES) }, (_, part) => {
-        const slice = cells.map((lines) => lines.slice(part * MAX_LINES, (part + 1) * MAX_LINES));
-        return { kind: 'guest', cells: slice, height: rowHeight(Math.max(...slice.map((lines) => lines.length)), pt) };
-      });
-    }),
-  ]);
+  return guests.flatMap((guest) => {
+    const cells = reservationCells(guest).map(
+      (text, i): string[] => (text ? doc.splitTextToSize(text, PDF_COLUMNS[i].width - 2 * PAD_X) : []),
+    );
+    const total = Math.max(...cells.map((lines) => lines.length));
+    return Array.from({ length: Math.ceil(total / MAX_LINES) }, (_, part) => {
+      const slice = cells.map((lines) => lines.slice(part * MAX_LINES, (part + 1) * MAX_LINES));
+      return { cells: slice, height: rowHeight(Math.max(...slice.map((lines) => lines.length)), pt) };
+    });
+  });
 }
 
-/** Reparte las filas en hojas; un subtítulo nunca queda solo al final de una */
+/** Reparte las filas en hojas */
 function paginate(rows: Row[], available: number): Row[][] {
   const pages: Row[][] = [[]];
   let used = 0;
-  rows.forEach((row, i) => {
-    const needed = row.height + (row.kind === 'section' ? (rows[i + 1]?.height ?? 0) : 0);
-    if (used > 0 && used + needed > available) {
+  for (const row of rows) {
+    if (used > 0 && used + row.height > available) {
       pages.push([]);
       used = 0;
     }
     pages[pages.length - 1].push(row);
     used += row.height;
-  });
+  }
   return pages;
 }
 
@@ -132,16 +122,9 @@ function drawPage(doc: jsPDF, rows: Row[], pt: number, header: { title: string; 
 
   doc.setDrawColor('#c9cfc6');
   doc.setLineWidth(0.2);
+  doc.setFont('helvetica', 'normal');
   for (const row of rows) {
-    if (row.kind === 'section') {
-      doc.setFillColor('#f3f5f2');
-      doc.rect(MARGIN, y, width, row.height, 'F');
-      doc.setFont('helvetica', 'bold');
-      doc.text(row.title, MARGIN + PAD_X, y + row.height / 2, { baseline: 'middle' });
-    } else {
-      doc.setFont('helvetica', 'normal');
-      drawCells(doc, row.cells, y, pt);
-    }
+    drawCells(doc, row.cells, y, pt);
     y += row.height;
     doc.line(MARGIN, y, MARGIN + width, y);
   }
@@ -160,7 +143,7 @@ export async function generateReservationsPdf(guests: Guest[], title: string, to
 
   const layout = (pt: number) => ({
     pt,
-    pages: paginate(buildRows(doc, guests, today, pt), BOTTOM - TABLE_TOP - rowHeight(1, pt)),
+    pages: paginate(buildRows(doc, guests, pt), BOTTOM - TABLE_TOP - rowHeight(1, pt)),
   });
   let chosen = layout(SIZES_PT[0]);
   for (const pt of SIZES_PT.slice(1)) {

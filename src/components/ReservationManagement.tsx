@@ -98,12 +98,12 @@ export default function ReservationManagement({
     });
   }, [matching, filter, today, pastLimit]);
 
-  /** Todas las del filtro, también las que la lista esconde. Las canceladas sólo si se filtra por ellas: el PDF no muestra el estado */
+  /** Lo que va al PDF: en "Todas", las en curso y próximas. Las finalizadas y las canceladas, sólo si se filtra por ellas */
   const exportGuests = useMemo(
     () =>
       matching.filter((guest) => {
         const status = getReservationStatus(guest, today);
-        return filter === 'all' ? status !== 'cancelled' : status === filter;
+        return filter === 'all' ? !isPastOrCancelled(status) : status === filter;
       }),
     [matching, filter, today],
   );
