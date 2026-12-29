@@ -13,7 +13,7 @@ const HEADER_H = 22;
 const TABLE_TOP = HEADER_H + 5;
 const BOTTOM = PAGE_H - 12;
 const PAD_X = 2;
-const PAD_Y = 1.3;
+const PAD_Y = 1.2;
 const MM_PER_PT = 25.4 / 72;
 const LINE_FACTOR = 1.2;
 /** Se usa la letra más grande con la que alcanza la menor cantidad de hojas (en lo posible, una) */
@@ -48,9 +48,16 @@ export const reservationCells = (guest: Guest): string[] =>
     guest.comments ?? '',
   ].map(toPdfText);
 
-interface Row {
-  cells: string[][];
-  height: number;
+/** Una reserva, o el subtítulo de una cabaña */
+type Row = { height: number } & ({ cells: string[][] } | { title: string; gap: number });
+
+/** Separación entre una cabaña y la siguiente */
+const SECTION_GAP = 3;
+
+/** Las reservas de cada cabaña juntas, sin cambiar el orden en que vienen */
+export function groupByCabin(guests: Guest[]): { cabin: number; guests: Guest[] }[] {
+  const cabins = [...new Set(guests.map((guest) => guest.cabin_number))].sort((a, b) => a - b);
+  return cabins.map((cabin) => ({ cabin, guests: guests.filter((guest) => guest.cabin_number === cabin) }));
 }
 
 const lineHeight = (pt: number) => pt * MM_PER_PT * LINE_FACTOR;
@@ -59,7 +66,7 @@ const rowHeight = (lines: number, pt: number) => 2 * PAD_Y + lines * lineHeight(
 function buildRows(doc: jsPDF, guests: Guest[], pt: number): Row[] {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(pt);
-  return guests.flatMap((guest) => {
+  const guestRows = (guest: Guest): Row[] => {
     const cells = reservationCells(guest).map(
       (text, i): string[] => (text ? doc.splitTextToSize(text, PDF_COLUMNS[i].width - 2 * PAD_X) : []),
     );
@@ -68,21 +75,26 @@ function buildRows(doc: jsPDF, guests: Guest[], pt: number): Row[] {
       const slice = cells.map((lines) => lines.slice(part * MAX_LINES, (part + 1) * MAX_LINES));
       return { cells: slice, height: rowHeight(Math.max(...slice.map((lines) => lines.length)), pt) };
     });
+  };
+  return groupByCabin(guests).flatMap((group, i) => {
+    const gap = i > 0 ? SECTION_GAP : 0;
+    return [{ title: `Cabaña ${group.cabin}`, gap, height: gap + rowHeight(1, pt) }, ...group.guests.flatMap(guestRows)];
   });
 }
 
-/** Reparte las filas en hojas */
+/** Reparte las filas en hojas; un subtítulo nunca queda solo al final de una */
 function paginate(rows: Row[], available: number): Row[][] {
   const pages: Row[][] = [[]];
   let used = 0;
-  for (const row of rows) {
-    if (used > 0 && used + row.height > available) {
+  rows.forEach((row, i) => {
+    const needed = row.height + ('title' in row ? rows[i + 1].height : 0);
+    if (used > 0 && used + needed > available) {
       pages.push([]);
       used = 0;
     }
     pages[pages.length - 1].push(row);
     used += row.height;
-  }
+  });
   return pages;
 }
 
@@ -122,9 +134,18 @@ function drawPage(doc: jsPDF, rows: Row[], pt: number, header: { title: string; 
 
   doc.setDrawColor('#c9cfc6');
   doc.setLineWidth(0.2);
-  doc.setFont('helvetica', 'normal');
   for (const row of rows) {
-    drawCells(doc, row.cells, y, pt);
+    if ('title' in row) {
+      const top = y + row.gap;
+      const height = row.height - row.gap;
+      doc.setFillColor('#f3f5f2');
+      doc.rect(MARGIN, top, width, height, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.text(row.title, MARGIN + PAD_X, top + height / 2, { baseline: 'middle' });
+    } else {
+      doc.setFont('helvetica', 'normal');
+      drawCells(doc, row.cells, y, pt);
+    }
     y += row.height;
     doc.line(MARGIN, y, MARGIN + width, y);
   }
@@ -135,7 +156,7 @@ export interface ReservationsPdf {
   pages: number;
 }
 
-/** Listado de reservas para compartir, en el orden recibido (ver sortForList) y sin teléfonos ni montos */
+/** Listado de reservas para compartir, separado por cabaña, en el orden recibido (ver sortForList) y sin teléfonos ni montos */
 export async function generateReservationsPdf(guests: Guest[], title: string, today = todayISO()): Promise<ReservationsPdf> {
   const [{ jsPDF }, logo] = await Promise.all([import('jspdf'), loadLogo().catch(() => null)]);
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });

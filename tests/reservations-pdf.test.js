@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateReservationsPdf, PDF_COLUMNS, reservationCells } from '../src/lib/reservationsPdf.ts';
+import { generateReservationsPdf, groupByCabin, PDF_COLUMNS, reservationCells } from '../src/lib/reservationsPdf.ts';
 
 const TODAY = '2026-12-15';
 const guest = (i, extra = {}) => ({
@@ -14,6 +14,12 @@ test('columnas pedidas, en orden y a lo ancho de la hoja', () => {
   assert.equal(PDF_COLUMNS.reduce((sum, c) => sum + c.width, 0), 190);
   assert.deepEqual(reservationCells(guest(1, { comments: 'Llegan 22 hs 🎉' })), ['2', 'Huésped 1', '20/12/2026', '23/12/2026', '3', '2', 'Llegan 22 hs']);
   assert.deepEqual(reservationCells(guest(1, { guest_name: '', check_in_date: 'a confirmar' })).slice(1, 3), ['—', 'a confirmar']);
+});
+
+test('cada cabaña por separado, con sus reservas en el mismo orden', () => {
+  const list = [1, 2, 3, 4, 5].map((i) => guest(i)); // impares: cabaña 2
+  assert.deepEqual(groupByCabin(list).map(({ cabin, guests }) => [cabin, guests.map((g) => g.id)]), [[1, ['g2', 'g4']], [2, ['g1', 'g3', 'g5']]]);
+  assert.deepEqual(groupByCabin([list[0]]).map((g) => g.cabin), [2]);
 });
 
 test('una temporada entra en una hoja; más reservas siguen en otra', async () => {
